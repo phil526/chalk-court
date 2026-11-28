@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Chalk Court</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap">
+<style>
+:root { color-scheme: dark; --ink: #1a1020; --board: #1f1628; }
+html, body { margin: 0; height: 100%; background: var(--board); overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body { display: grid; place-items: center; }
+#game { image-rendering: pixelated; image-rendering: crisp-edges; display: block; background: #000; }
+#touch { position: fixed; inset: 0; pointer-events: none; font-family: "Press Start 2P", monospace; }
+#touch > * { pointer-events: auto; position: absolute; }
+#touch .stick { left: max(18px, env(safe-area-inset-left)); bottom: max(18px, env(safe-area-inset-bottom)); width: 132px; height: 132px; border-radius: 50%; background: rgba(255,246,230,.12); border: 3px solid rgba(255,246,230,.35); display: grid; place-items: center; }
+#touch .knob { width: 56px; height: 56px; border-radius: 50%; background: rgba(255,210,58,.85); border: 3px solid var(--ink); }
+#touch .btns { right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); width: 220px; height: 230px; }
+#touch [data-btn] { position: absolute; border-radius: 50%; border: 3px solid var(--ink); color: #fff; display: grid; place-items: center; font-size: 9px; box-shadow: 0 4px 0 var(--ink); }
+#touch [data-btn].on { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); filter: brightness(1.2); }
+#touch [data-btn="b"] { right: 0; bottom: 34px; width: 92px; height: 92px; background: #ee3b3b; font-size: 11px; }
+#touch [data-btn="a"] { right: 104px; bottom: 0; width: 72px; height: 72px; background: #2f6fe0; }
+#touch [data-btn="c"] { right: 110px; bottom: 96px; width: 64px; height: 64px; background: #6a34b0; }
+#touch [data-btn="t"] { right: 10px; bottom: 140px; width: 70px; height: 70px; background: #ff7a20; }
+#touch [data-btn="t"].on { background: #ffd23a; color: var(--ink); }
+#touch [data-btn="c"].ready { background: #ffd23a; color: var(--ink); animation: glow .4s infinite alternate; }
+@keyframes glow { to { filter: brightness(1.35); } }
+#touch [data-btn="start"] { right: max(10px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); width: 40px; height: 40px; background: #2d2139; font-size: 10px; box-shadow: none; }
+#touch:not(.inplay) .stick, #touch:not(.inplay) .btns { display: none; }
+#touch:not(.inplay) [data-btn="start"] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game" width="512" height="288" aria-label="Chalk Court game"></canvas>
+<div id="touch" hidden>
+  <div class="stick"><div class="knob"></div></div>
+  <div class="btns">
+    <div data-btn="b"><span>SHOOT</span></div>
+    <div data-btn="a"><span>PASS</span></div>
+    <div data-btn="c"><span>SUPER</span></div>
+    <div data-btn="t"><span>TURBO</span></div>
+  </div>
+  <div data-btn="start"><span>II</span></div>
+</div>
+<script>/*BUNDLE*/</script>
+</body>
+</html>
