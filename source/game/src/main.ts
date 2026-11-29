@@ -1,5 +1,5 @@
 import { loadAssets, IMG, CHARS, STAGES, TEAMS, SHEETS, KITS, charById, sheetFor, BALLS, BALL_SKINS } from './assets';
-import { poll, pressed, pressedP, setupTouch, setTouchLabels, usingTouch, setTwoPlayer, controlsHint, Pad, lastSrc, isXbox, padsLost } from './input';
+import { poll, pressed, pressedP, setupTouch, setTouchLabels, usingTouch, setTwoPlayer, controlsHint, Pad, lastSrc, isXbox, padsLost, touchTick, takeTouchTap, setTouchEdit, touchLayout, saveTouchLayout, resetTouchLayout } from './input';
 import { unlock, sfx, music, settings as audioSettings, audioReady } from './audio';
 import { Match, Settings, Mode, Player, Press } from './match';
 import { VW, VH, text, drawSprite, drawMatch, INK } from './render';
@@ -8,15 +8,15 @@ import { prog, saveProg, award, checkUnlocks, unlocked, fresh_, STICKERS, UNLOCK
 const cv = document.getElementById('game') as HTMLCanvasElement;
 const g = cv.getContext('2d')!;
 g.imageSmoothingEnabled = false;
-type Screen = 'loading' | 'title' | 'menu' | 'setup' | 'select' | 'match' | 'pause' | 'half' | 'results' | 'cup' | 'minis' | 'stickers' | 'options' | 'controls';
+type Screen = 'loading' | 'title' | 'menu' | 'setup' | 'select' | 'match' | 'pause' | 'half' | 'results' | 'cup' | 'minis' | 'stickers' | 'options' | 'controls' | 'touchedit';
 let screen: Screen = 'loading';
 let match: Match | null = null;
 const cam = { x: 0, y: 0 };
 let t = 0, row = 0;
 let clickAt: { x: number; y: number } | null = null;
 const LS = 'chalkcourt.settings';
-type Sets = Settings & { music: boolean; players: number; versus: boolean; catchup: boolean; pickups: boolean; ball: number; p1: string; p2: string; kit: number; screen: number };
-const set: Sets = { team: 0, stage: 0, minutes: 3, diff: 1, music: true, night: false, starter: 0, players: 1, versus: false, catchup: true, pickups: true, ball: 0, p1: 'pip', p2: 'bramble', kit: 0, screen: isXbox ? 1 : 0 };
+type Sets = Settings & { music: boolean; players: number; versus: boolean; catchup: boolean; pickups: boolean; ball: number; p1: string; p2: string; kit: number; screen: number; autosw: number };
+const set: Sets = { team: 0, stage: 0, minutes: 3, diff: 1, music: true, night: false, starter: 0, players: 1, versus: false, catchup: true, pickups: true, ball: 0, p1: 'pip', p2: 'bramble', kit: 0, screen: isXbox ? 1 : 0, autosw: 0 };
 try { Object.assign(set, JSON.parse(localStorage.getItem(LS) || '{}')); } catch { }
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(set)); } catch { } };
 const MINUTES = [2, 3, 5];
@@ -114,6 +114,7 @@ function startMatch() {
       players: set.players, versus: set.versus, catchup: set.catchup, pickups: set.pickups, ball: ballSkin() };
     setTwoPlayer(set.players >= 2);
   }
+  s.autoSwitch = set.autosw === 1 || (set.autosw === 0 && usingTouch);
   match = new Match(STAGES[s.stage], s);
   match.demo = /[?&]demo/.test(location.search);
   const m = match;
@@ -191,7 +192,7 @@ function drawList(rows: Row[], ys: number[], w = 300) {
   });
 }
 const spread = (n: number, y0: number, dy: number) => Array.from({ length: n }, (_, i) => y0 + i * dy);
-const optY = () => { const n = optionRows().length; return spread(n, 146 - (n - 1) * 10, 20); };
+const optY = () => { const n = optionRows().length, dy = n > 8 ? 17 : 20; return spread(n, 146 - (n - 1) * dy / 2, dy); };
 
 // ------------------------------------------------------------------ screen rows
 function menuRows(): Row[] {
@@ -221,6 +222,8 @@ function optionRows(): Row[] {
     { label: 'BALL', value: () => BALL_SKINS[set.ball] + ([true, unlocked('gold'), unlocked('rainbow')][set.ball] ? '' : ' (LOCKED)'), change: d => { const open = [0, ...(unlocked('gold') ? [1] : []), ...(unlocked('rainbow') ? [2] : [])]; set.ball = open[(open.indexOf(set.ball) + open.length + d) % open.length] ?? 0; save(); } },
     { label: 'SCREEN SIZE', value: () => SCREEN_NAMES[set.screen] ?? 'FULL', change: d => { set.screen = (set.screen + 3 + d) % 3; save(); fit(); } },
     ...(canFull ? [{ label: 'FULL SCREEN', value: () => (isFull() ? 'ON' : 'OFF'), change: () => goFull(!isFull()) }] : []),
+    { label: 'AUTO SWITCH', value: () => ['TOUCH ONLY', 'ON', 'OFF'][set.autosw] ?? 'TOUCH ONLY', change: d => { set.autosw = (set.autosw + 3 + d) % 3; save(); } },
+    { label: 'TOUCH BUTTONS', go: () => { screen = 'touchedit'; setTouchEdit(true); } },
     { label: 'CONTROLS', go: () => { screen = 'controls'; } },
     { label: 'BACK', go: () => { screen = 'menu'; row = 4; } },
   ];
@@ -254,6 +257,7 @@ function tick(dt: number) {
   } else if (screen === 'menu') { if (back()) { screen = 'title'; return; } listInput(menuRows(), MENU_Y); }
   else if (screen === 'setup') { if (back()) { screen = 'menu'; row = 0; return; } listInput(setupRows(), SETUP_Y); }
   else if (screen === 'options') { if (back()) { screen = 'menu'; row = 4; return; } listInput(optionRows(), optY()); }
+  else if (screen === 'touchedit') touchEditInput();
   else if (screen === 'controls') { if (back() || confirm() || clickAt) { screen = 'options'; row = optionRows().length - 2; } }
   else if (screen === 'cup') { if (back()) { screen = 'menu'; row = 1; return; } listInput(cupRows(), CUP_Y); }
   else if (screen === 'minis') { if (back()) { screen = 'menu'; row = 2; return; } listInput(minisRows(), spread(4, 92, 46)); }
@@ -263,6 +267,20 @@ function tick(dt: number) {
     const m = match!;
     // controller B is SUPER in play, so only Start/View (or Esc) pause
     if (pressed('start') || pressed('pause')) { screen = 'pause'; pauseRow = 0; sfx('menu'); music(false); return; }
+    // touch: tap a teammate to pass straight to them (or, on defence, to take control of them)
+    const tap = takeTouchTap();
+    if (tap && m.mode === 'match') {
+      const r = cv.getBoundingClientRect();
+      const gx = (tap.x - r.left) / r.width * VW + cam.x, gy = (tap.y - r.top) / r.height * VH + cam.y;
+      const h0 = m.human;
+      const mate = m.teamOf(h0.team).filter(q => q !== h0 && Math.abs(q.x - gx) < 22 && gy > q.y - 52 && gy < q.y + 10)
+        .sort((a, c) => Math.abs(a.x - gx) - Math.abs(c.x - gx))[0];
+      if (mate) {
+        if (m.ball.holder === h0 && !h0.act) m.doPass(h0, mate);
+        else if (m.ball.holder !== h0) { m.ctl[0] = mate; mate.flash = 0.4; sfx('menu'); }
+        prs[0].a = false;
+      }
+    }
     m.step(dt, pads, prs);
     updateCamera(dt);
     if (m.events.includes('half')) { m.events = m.events.filter(e => e !== 'half'); screen = 'half'; halfT = 0; music(false); }
@@ -293,7 +311,8 @@ function tick(dt: number) {
     if (c !== null) resultRow = Math.min(c, opts.length - 1);
     if (confirm() || c !== null) { sfx('ok'); opts[resultRow].go(); }
   }
-  if (screen !== 'match') setTouchLabels('', 'OK', '', false, false);
+  if (screen !== 'match' && screen !== 'touchedit') setTouchLabels('', 'OK', '', false, false);
+  touchTick();
 }
 function hitRows(p: { x: number; y: number }, ys: number[]): number | null {
   for (let i = 0; i < ys.length; i++) if (Math.abs(p.y - ys[i]) < 12 && Math.abs(p.x - VW / 2) < 110) return i;
@@ -466,14 +485,14 @@ function draw() {
   if (screen === 'select') { drawSelect(); return; }
   if (screen === 'options') {
     bg(1, 8); dim(); text(g, 'OPTIONS', VW / 2, 20, 16, '#ffd23a');
-    panel(VW / 2 - 160, 60, 320, 172, '#2d2139');
+    panel(VW / 2 - 160, 54, 320, 186, '#2d2139');
     drawList(optionRows(), optY(), 300);
     if (fullNote > 0) text(g, 'USE THE BROWSER MENU FOR FULL SCREEN', VW / 2, 48, 8, '#ff8a7a', 'center', '', 0);
-    text(g, 'CATCH-UP HELP GIVES THE TEAM THAT IS 5+ POINTS DOWN', VW / 2, 244, 8, '#8a7c98', 'center', '', 0);
-    text(g, 'MORE TURBO, MORE SUPER AND STEADIER SHOTS', VW / 2, 256, 8, '#8a7c98', 'center', '', 0);
+    text(g, OPT_HINT[optionRows()[row]?.label] || '', VW / 2, 252, 8, '#8a7c98', 'center', '', 0);
     backChip(); return;
   }
   if (screen === 'controls') { drawControls(); return; }
+  if (screen === 'touchedit') { drawTouchEdit(); return; }
   if (screen === 'cup') { drawCup(); return; }
   if (screen === 'minis') { drawMinis(); return; }
   if (screen === 'stickers') { drawStickers(); return; }
@@ -747,6 +766,33 @@ function drawStickers() {
   }
   text(g, usingTouch ? '' : padNames() ? 'A: SWITCH PAGE' : 'K: SWITCH PAGE', VW - 8, 10, 8, '#8a7c98', 'right', '', 0);
   backChip();
+}
+
+const OPT_HINT: Record<string, string> = {
+  'CATCH-UP HELP': 'GIVES THE TEAM 5+ POINTS DOWN MORE TURBO AND SUPER',
+  'AUTO SWITCH': 'ON DEFENCE YOU CONTROL WHOEVER IS NEAREST THE BALL',
+  'TOUCH BUTTONS': 'DRAG THE TOUCH BUTTONS TO WHERE YOUR THUMBS REST',
+  'SCREEN SIZE': 'SHRINK THE PICTURE IF YOUR TV CUTS OFF THE EDGES',
+};
+// ------------------------------------------------------------------ touch button layout
+const TE_BTNS = [{ label: 'SMALLER', x: 156, w: 84 }, { label: 'BIGGER', x: 256, w: 84 }, { label: 'RESET', x: 356, w: 84 }, { label: 'DONE', x: 256, w: 120, y: 150 }];
+function touchEditInput() {
+  const tap = takeTouchTap();
+  let hit = -1;
+  const pt = tap ? (() => { const r = cv.getBoundingClientRect(); return { x: (tap.x - r.left) / r.width * VW, y: (tap.y - r.top) / r.height * VH }; })() : clickAt;
+  if (pt) TE_BTNS.forEach((b, i) => { if (Math.abs(pt.x - b.x) < b.w / 2 && Math.abs(pt.y - (b.y ?? 116)) < 12) hit = i; });
+  if (hit === 0 || hit === 1) { touchLayout.size = Math.max(0.75, Math.min(1.5, +(touchLayout.size + (hit ? 0.125 : -0.125)).toFixed(3))); saveTouchLayout(); resetLayoutView(); sfx('menu'); }
+  if (hit === 2) { resetTouchLayout(); sfx('menu'); }
+  if (hit === 3 || back()) { saveTouchLayout(); setTouchEdit(false); screen = 'options'; row = optionRows().findIndex(r => r.label === 'TOUCH BUTTONS'); sfx('ok'); }
+}
+function resetLayoutView() { const p = touchLayout.pos; touchLayout.pos = { ...p }; setTouchEdit(true); window.dispatchEvent(new Event('resize')); }
+function drawTouchEdit() {
+  bg(0, 8); dim(0.8);
+  text(g, 'TOUCH BUTTONS', VW / 2, 24, 16, '#ffd23a');
+  text(g, 'DRAG EACH BUTTON TO WHERE YOUR THUMB RESTS', VW / 2, 54, 8, '#cbbdd6', 'center', '', 0);
+  text(g, 'THE STICK APPEARS WHEREVER YOUR LEFT THUMB TOUCHES', VW / 2, 68, 8, '#cbbdd6', 'center', '', 0);
+  text(g, `SIZE ${Math.round(touchLayout.size * 100)}%`, VW / 2, 92, 8, '#ffffff', 'center', '', 0);
+  TE_BTNS.forEach(b => { const y = b.y ?? 116; panel(b.x - b.w / 2, y - 10, b.w, 20, b.label === 'DONE' ? '#3cc35a' : '#3d2c4c'); text(g, b.label, b.x, y, 8, '#ffffff', 'center', '', 0); });
 }
 
 function drawStats(m: Match, title: string) {

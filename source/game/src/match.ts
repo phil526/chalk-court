@@ -59,6 +59,7 @@ export interface Settings {
   team: number; stage: number; minutes: number; diff: number; night?: boolean; starter?: number;
   mode?: Mode; lineups?: [string[], string[]]; kits?: [number, number]; players?: number; versus?: boolean;
   catchup?: boolean; pickups?: boolean; starRate?: number; ball?: number;
+  autoSwitch?: boolean;   // on defence, always control the teammate nearest the ball
 }
 export interface Mini { score: number; rack: number; ball: number; spot: number; attempt: number; cards: number[] | null; cardsT: number; feedT: number; attemptT: number; last: string }
 export interface Burst { x: number; y: number; z: number; text: string; t: number; colour: string }
@@ -200,6 +201,7 @@ export class Match {
     this.updateBoost();
     this.updateWind(dt);
     this.updateStars(dt);
+    this.switchCool = Math.max(0, this.switchCool - dt);
     this.chooseHuman();
     for (const p of this.players) {
       const ci = this.demo ? -1 : this.ctl.indexOf(p);
@@ -421,6 +423,8 @@ export class Match {
     if (k >= 0) this.ctl[k] = p;
   }
 
+  aHeld = new Map<Player, number>();
+  switchCool = 0;
   chooseHuman() {
     const b = this.ball;
     this.ctl.forEach((me, i) => {
@@ -432,6 +436,11 @@ export class Match {
       const mine = this.teamOf(team);
       const ref = b.holder ? b.holder : b;
       const d = (p: Player) => Math.hypot(p.x - ref.x, (p.y - ref.y) * 1.3);
+      // auto-switch on defence: hand control to whoever is clearly nearest the ball carrier
+      if (this.s.autoSwitch && this.defending(me) && !me.act && this.switchCool <= 0) {
+        const best = mine.filter(p => !p.act).sort((a, c) => d(a) - d(c))[0];
+        if (best && best !== me && d(best) < d(me) - 30) { this.ctl[i] = best; best.flash = 0.25; this.switchCool = 0.7; return; }
+      }
       if (b.state === 'loose' || me.act?.kind === 'fall') {
         const best = mine.filter(p => !p.act).sort((a, c) => d(a) - d(c))[0];
         if (best && d(best) < d(me) - 24) this.ctl[i] = best;
@@ -473,6 +482,11 @@ export class Match {
     let mx = 0, my = 0;
     if (isHuman) {
       mx = pad.x; my = pad.y;
+      // hold STEAL: keeps swiping while held (not when holding the ball or shoving with turbo)
+      if (pad.a && !pr.a && !pad.t && this.ball.holder !== p && this.defending(p) && p.cool <= 0) {
+        const h = (this.aHeld.get(p) || 0) + dt; this.aHeld.set(p, h);
+        if (h > 0.3) { this.aHeld.set(p, 0); pr = { ...pr, a: true }; }
+      } else this.aHeld.delete(p);
       this.humanButtons(p, pr, pad.t, pad);
     } else {
       const t = this.ai(p, dt);
