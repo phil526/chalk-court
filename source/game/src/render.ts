@@ -1,4 +1,5 @@
 // Drawing: court, players, ball, effects, score panel. 512x288, pixel-crisp.
+import type { Frame } from './extras';
 import { IMG, FLIP, SHEETS, TEAMS, CHARS, BALLS } from './assets';
 import { STAR_INFO } from './match';
 import type { Match, Player, Star } from './match';
@@ -244,6 +245,7 @@ function drawWorld(g: CanvasRenderingContext2D, m: Match, cx: number, cy: number
   const b = m.ball;
   if (b.z >= 0 && !b.hidden) shadow(g, b.x - cx, b.y - cy + 1, 9, b.z);
   drawCourtMarks(g, m, cx, cy);
+  drawFour(g, m, cx, cy);
   const ents: { y: number; draw: () => void }[] = [];
   for (const st of m.stars) ents.push({ y: st.y, draw: () => drawStar(g, m, st, cx, cy) });
   for (const p of m.players) ents.push({ y: p.y, draw: () => drawPlayer(g, m, p, cx, cy) });
@@ -260,6 +262,7 @@ function drawWorld(g: CanvasRenderingContext2D, m: Match, cx: number, cy: number
   if (b.state === 'shot' && b.z > 80) drawBall(g, m, cx, cy);
   drawBursts(g, m, cx, cy);
   drawMeter(g, m, cx, cy);
+  drawLook(g, m);
   if (m.flash > 0) { g.fillStyle = `rgba(255,255,255,${m.flash * 0.45})`; g.fillRect(0, 0, VW, VH); }
 }
 
@@ -274,8 +277,13 @@ function drawPlayer(g: CanvasRenderingContext2D, m: Match, p: Player, cx: number
     g.save(); g.translate(Math.round(x), Math.round(y - 38));
     if (dk.style === 'spin') g.scale(Math.cos(u * Math.PI * 4) >= 0 ? 1 : -1, 1);
     else g.rotate(-p.facing * u * Math.PI * 2);
+    if (p.scale) g.scale(p.scale, p.scale);
     drawSprite(g, p.sheet, p.anim, p.frame, 0, 38, p.facing);
     g.restore();
+  } else if (p.scale) {
+    // giants (Tall Order) are drawn bigger, standing on the same spot
+    g.save(); g.translate(Math.round(x), Math.round(y)); g.scale(p.scale, p.scale);
+    drawSprite(g, p.sheet, p.anim, p.frame, 0, 0, p.facing); g.restore();
   } else drawSprite(g, p.sheet, p.anim, p.frame, x, y, p.facing);
   g.globalAlpha = 1;
   if (p.dizzy > 0) {
@@ -324,7 +332,7 @@ function drawBall(g: CanvasRenderingContext2D, m: Match, cx: number, cy: number)
     for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + b.spin; g.fillRect(Math.round(x + 11 + Math.cos(a) * 13), Math.round(y + 11 + Math.sin(a) * 13), 1, 1); }
   }
   const sk = m.ballSkin;
-  g.drawImage(sk === 6 ? BALLS[6] : sk === 7 ? BALLS[Math.floor(m.time * 8) % 6] : IMG.ball, x, y);
+  g.drawImage(sk === 6 ? BALLS[6] : sk === 7 ? BALLS[Math.floor(m.time * 8) % 6] : sk >= 8 ? BALLS[sk - 5] : IMG.ball, x, y);
 }
 
 function drawPart(g: CanvasRenderingContext2D, k: any, cx: number, cy: number) {
@@ -407,8 +415,10 @@ export function drawHud(g: CanvasRenderingContext2D, m: Match) {
   for (const tm of [0, 1]) {
     const bx = tm ? mid + 70 : mid - 70;
     if (m.boost[tm] && Math.floor(m.time * 3) % 2) text(g, 'BOOST', bx, 31, 8, '#9cf08a', 'center', INK, 2);
-    else text(g, TEAMS[tm].short, bx, 31, 8, '#cbbdd6', 'center', INK, 2);
+    else text(g, m.s.names?.[tm] || TEAMS[tm].short, bx, 31, 8, m.s.nameColours?.[tm] || '#cbbdd6', 'center', INK, 2);
   }
+  drawHype(g, m);
+  drawChallenge(g, m);
   if (m.windy) drawWind(g, m);
   g.fillStyle = INK; g.fillRect(mid - 30, 2, 60, 32);
   text(g, m.overtime ? 'GOLD' : fmtClock(m.clock), mid, 12, 8, m.clock < 10 && !m.overtime ? '#ff8a7a' : '#ffffff', 'center', '', 0);
@@ -511,4 +521,74 @@ function drawMiniHud(g: CanvasRenderingContext2D, m: Match) {
     });
     text(g, 'THE JUDGES SAY', VW / 2, 160, 8, '#ffd23a');
   }
+}
+
+// ---------------------------------------------------------------- round 2: 4-pt circle, hype, challenges, looks, replays
+function drawFour(g: CanvasRenderingContext2D, m: Match, cx: number, cy: number) {
+  const f = m.four;
+  if (!f || m.mode !== 'match') return;
+  if (f.t < 3 && Math.floor(f.t * 8) % 2) return;
+  const x = Math.round(f.x - cx), y = Math.round(f.y - cy);
+  g.strokeStyle = 'rgba(26,16,32,0.5)'; g.lineWidth = 4; g.beginPath(); g.ellipse(x, y + 1, 24, 11, 0, 0, 7); g.stroke();
+  g.strokeStyle = Math.floor(m.time * 3) % 2 ? '#ff7a20' : '#ffd23a'; g.lineWidth = 2; g.beginPath(); g.ellipse(x, y, 24, 11, 0, 0, 7); g.stroke();
+  text(g, '4', x, y + 1, 8, '#ffd23a');
+}
+function drawHype(g: CanvasRenderingContext2D, m: Match) {
+  for (const t of [0, 1]) {
+    const w = 96, x = t === 0 ? VW / 2 - 40 - w : VW / 2 + 40, y = 40;
+    g.fillStyle = INK; g.fillRect(x - 1, y - 1, w + 2, 6);
+    const fz = m.frenzy[t] > 0;
+    const k = fz ? m.frenzy[t] / 10 : m.hype[t] / 100;
+    g.fillStyle = fz ? ['#ff98b4', '#ffd23a', '#5cc0ff', '#9cf08a'][Math.floor(m.time * 10) % 4] : '#ff98b4';
+    const fw = Math.round(w * k);
+    g.fillRect(t === 0 ? x + w - fw : x, y, fw, 4);
+    if (fz) text(g, 'FRENZY!', x + w / 2, y + 10, 8, '#ff98b4', 'center', INK, 2);
+  }
+}
+function drawChallenge(g: CanvasRenderingContext2D, m: Match) {
+  const c = m.chal;
+  if (!c || m.phase === 'over') return;
+  const y = m.windy ? 64 : 54;
+  const s = `CROWD CHALLENGE: ${c.c.text}  ${Math.ceil(c.t)}`;
+  const w = s.length * 8 + 12;
+  g.fillStyle = 'rgba(26,16,32,0.75)'; g.fillRect(VW / 2 - w / 2, y - 7, w, 14);
+  text(g, s, VW / 2, y, 8, c.t < 5 && Math.floor(m.time * 4) % 2 ? '#ff8a7a' : '#9cf08a', 'center', '', 0);
+}
+function drawLook(g: CanvasRenderingContext2D, m: Match) {
+  if (m.frenzy.some(f => f > 0)) {
+    // frenzy: the whole court glows at the edges
+    const a = 0.25 + 0.15 * Math.sin(m.time * 10);
+    g.strokeStyle = `rgba(255,152,180,${a})`; g.lineWidth = 8; g.strokeRect(4, 44, VW - 8, VH - 48);
+  }
+  if (m.s.look === 'sunset') {
+    const gr = g.createLinearGradient(0, 0, 0, VH);
+    gr.addColorStop(0, 'rgba(255,120,60,0.32)'); gr.addColorStop(0.6, 'rgba(255,90,90,0.16)'); gr.addColorStop(1, 'rgba(120,40,120,0.22)');
+    g.fillStyle = gr; g.fillRect(0, 0, VW, VH);
+  } else if (m.s.look === 'snow') {
+    g.fillStyle = 'rgba(220,235,255,0.10)'; g.fillRect(0, 0, VW, VH);
+    g.fillStyle = '#ffffff';
+    for (let i = 0; i < 70; i++) {
+      const sp = 18 + (i * 37) % 26, x = ((i * 97) + Math.sin(m.time + i) * 12) % VW, y = ((i * 53) + m.time * sp) % VH;
+      g.fillRect(Math.round(x), Math.round(y), i % 3 ? 1 : 2, i % 3 ? 1 : 2);
+    }
+  }
+}
+/** draws one recorded frame of a replay, putting the live match back afterwards */
+export function drawReplay(g: CanvasRenderingContext2D, m: Match, f: Frame, caption: string, colour: string, k: number) {
+  const keep = m.players.map(p => ({ x: p.x, y: p.y, z: p.z, anim: p.anim, frame: p.frame, facing: p.facing, act: p.act }));
+  const b = m.ball, kb = { x: b.x, y: b.y, z: b.z, hidden: b.hidden, state: b.state };
+  const kx = { parts: m.parts, bursts: m.bursts, stars: m.stars, four: m.four, flash: m.flash, shake: m.shake, zoom: m.zoom, time: m.time, rim: m.rimShake, net: m.net };
+  f.ps.forEach((q, i) => { const p = m.players[i]; if (!p) return; p.x = q.x; p.y = q.y; p.z = q.z; p.anim = q.anim as any; p.frame = q.frame; p.facing = q.facing; p.act = q.act; });
+  b.x = f.b.x; b.y = f.b.y; b.z = f.b.z; b.hidden = f.b.hidden; b.state = f.b.state as any;
+  m.parts = []; m.bursts = []; m.stars = []; m.four = null; m.flash = 0; m.shake = 0; m.zoom = 0; m.time = f.time; m.rimShake = f.rim; m.net = f.net;
+  drawWorld(g, m, Math.round(f.cam.x), Math.round(f.cam.y));
+  m.players.forEach((p, i) => Object.assign(p, keep[i]));
+  Object.assign(b, kb);
+  Object.assign(m, { parts: kx.parts, bursts: kx.bursts, stars: kx.stars, four: kx.four, flash: kx.flash, shake: kx.shake, zoom: kx.zoom, time: kx.time, rimShake: kx.rim, net: kx.net });
+  // TV-style letterbox and caption
+  g.fillStyle = INK; g.fillRect(0, 0, VW, 26); g.fillRect(0, VH - 30, VW, 30);
+  if (Math.floor(k * 4) % 2) { g.fillStyle = '#ee3b3b'; g.beginPath(); g.arc(16, 13, 4, 0, 7); g.fill(); }
+  text(g, 'REPLAY', 26, 13, 8, '#ffffff', 'left', '', 0);
+  text(g, caption, VW / 2, VH - 15, 8, colour);
+  text(g, 'ANY BUTTON: SKIP', VW - 8, 13, 8, '#8a7c98', 'right', '', 0);
 }

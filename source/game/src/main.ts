@@ -3,20 +3,22 @@ import { poll, pressed, pressedP, setupTouch, setTouchLabels, usingTouch, setTwo
 import { unlock, sfx, music, settings as audioSettings, audioReady } from './audio';
 import { Match, Settings, Mode, Player, Press } from './match';
 import { VW, VH, text, drawSprite, drawMatch, INK } from './render';
-import { prog, saveProg, award, checkUnlocks, unlocked, fresh_, STICKERS, UNLOCKS, CUP } from './progress';
+import { prog, saveProg, award, checkUnlocks, unlocked, fresh_, STICKERS, UNLOCKS, CUP, owns, addCoins } from './progress';
+import { SHOP, KIND_NAMES, levelOf, LEVEL_XP, RIVALS, rivalById, KOTC, KOTC_TARGET, dailyFor, todayKey, yesterdayKey, Frame, Clip, Trick } from './extras';
+import { drawReplay } from './render';
 
 const cv = document.getElementById('game') as HTMLCanvasElement;
 const g = cv.getContext('2d')!;
 g.imageSmoothingEnabled = false;
-type Screen = 'loading' | 'title' | 'menu' | 'setup' | 'select' | 'match' | 'pause' | 'half' | 'results' | 'cup' | 'minis' | 'stickers' | 'options' | 'controls' | 'touchedit';
+type Screen = 'loading' | 'title' | 'menu' | 'setup' | 'select' | 'match' | 'pause' | 'half' | 'results' | 'cup' | 'minis' | 'stickers' | 'options' | 'controls' | 'touchedit' | 'shop' | 'daily' | 'kotc' | 'replay' | 'highlights';
 let screen: Screen = 'loading';
 let match: Match | null = null;
 const cam = { x: 0, y: 0 };
 let t = 0, row = 0;
 let clickAt: { x: number; y: number } | null = null;
 const LS = 'chalkcourt.settings';
-type Sets = Settings & { music: boolean; players: number; versus: boolean; catchup: boolean; pickups: boolean; ball: number; p1: string; p2: string; kit: number; screen: number; autosw: number };
-const set: Sets = { team: 0, stage: 0, minutes: 3, diff: 1, music: true, night: false, starter: 0, players: 1, versus: false, catchup: true, pickups: true, ball: 0, p1: 'pip', p2: 'bramble', kit: 0, screen: isXbox ? 1 : 0, autosw: 0 };
+type Sets = Settings & { music: boolean; players: number; versus: boolean; catchup: boolean; pickups: boolean; ball: number; p1: string; p2: string; kit: number; screen: number; autosw: number; tod: string; rival: string; crowd: boolean; replays: boolean };
+const set: Sets = { team: 0, stage: 0, minutes: 3, diff: 1, music: true, night: false, starter: 0, players: 1, versus: false, catchup: true, pickups: true, ball: 0, p1: 'pip', p2: 'bramble', kit: 0, screen: isXbox ? 1 : 0, autosw: 0, tod: '', rival: '', crowd: true, replays: true };
 try { Object.assign(set, JSON.parse(localStorage.getItem(LS) || '{}')); } catch { }
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(set)); } catch { } };
 const MINUTES = [2, 3, 5];
@@ -66,7 +68,7 @@ cv.addEventListener('pointerdown', e => {
 setupTouch(document.body, firstInput);
 
 // ------------------------------------------------------------------ what we are playing
-type Ctx = 'ex' | 'cup' | 'mini';
+type Ctx = 'ex' | 'cup' | 'mini' | 'daily' | 'kotc';
 let ctx: Ctx = 'ex';
 let miniIdx = 0;
 let selStep = 0;              // 0: player 1 picks, 1: player 2 picks
@@ -85,11 +87,41 @@ function lineup(team: number, first: string[], extra?: string) {
   return out.slice(0, 3);
 }
 const p1Team = () => charById(set.p1).team;
-const ballSkin = () => (set.ball === 1 && unlocked('gold') ? 6 : set.ball === 2 && unlocked('rainbow') ? 7 : 0);
+const BALL_OPEN = () => [true, unlocked('gold'), unlocked('rainbow'), owns('ball-green'), owns('ball-sky'), owns('ball-purple')];
+const ballSkin = () => (BALL_OPEN()[set.ball] ? [0, 6, 7, 8, 9, 10][set.ball] ?? 0 : 0);
+const TODS = () => ['day', 'night', ...(owns('look-sunset') ? ['sunset'] : []), ...(owns('look-snow') ? ['snow', 'snownight'] : [])];
+const TOD_NAMES: Record<string, string> = { day: 'DAY', night: 'NIGHT', sunset: 'SUNSET', snow: 'SNOW DAY', snownight: 'SNOWY NIGHT' };
+const curTod = () => (TODS().includes(set.tod) ? set.tod : set.night ? 'night' : 'day');
+
+// ------------------------------------------------------------------ round 2 state
+let shopTop = 0;
+let clips: Clip[] = [];
+const REC: Frame[] = [];
+let pending: { value: number; caption: string; colour: string; left: number }[] = [];
+let lastInstant = -99;
+let resultNote: string[] = [];
+let replay: { clip: Clip; i: number; n: number; mode: 'instant' | 'hl' } | null = null;
+let hlList: Clip[] = [];
+const LOOKS: Record<string, string> = { sunset: 'sunset', snow: 'snow', snownight: 'snow' };
+// put a rival team (with its trick) on the other side
+function applyRival(s: Settings, team: number, rid: string | null | undefined) {
+  const names: [string, string] = [TEAMS[0].short, TEAMS[1].short];
+  const r = rid ? rivalById(rid) : undefined;
+  if (r) {
+    const o = 1 - team;
+    s.lineups![o] = [...r.lineup];
+    s.kits![o] = r.kit;
+    const tr: [Trick, Trick] = ['none', 'none']; tr[o] = r.trick; s.tricks = tr;
+    names[o] = r.short;
+    const nc: [string, string] = ['', '']; nc[o] = r.colour; s.nameColours = nc;
+  }
+  s.names = names;
+}
 
 function startMatch() {
   audioSettings.music = set.music;
-  fresh_.stickers.length = 0; fresh_.unlocks.length = 0; recorded = false;
+  fresh_.stickers.length = 0; fresh_.unlocks.length = 0; fresh_.coins = 0; fresh_.levels.length = 0; recorded = false;
+  clips = []; REC.length = 0; pending = []; lastInstant = -99; resultNote = [];
   const team = p1Team();
   let s: Settings;
   if (ctx === 'mini') {
@@ -103,6 +135,23 @@ function startMatch() {
     s = { team: run.team, stage: rd.stage, minutes: 2, diff: rd.diff, night: rd.night, mode: 'match', lineups: lu, kits: run.team === 0 ? [run.kit, 0] : [0, run.kit],
       players: 1, catchup: set.catchup, pickups: set.pickups, starRate: rd.stars || 1, ball: ballSkin() };
     setTwoPlayer(false);
+  } else if (ctx === 'daily') {
+    const dk = dailyFor(todayKey()), dd = dk.daily, tm = charById(dk.starter).team;
+    const lu: [string[], string[]] = [[], []];
+    lu[tm] = lineup(tm, [dk.starter]); lu[1 - tm] = lineup(1 - tm, []);
+    s = { team: tm, stage: dd.stage, minutes: 2, diff: dd.diff, night: dd.night, mode: 'match', lineups: lu, kits: [0, 0],
+      players: 1, catchup: set.catchup, pickups: dd.twist === 'stars' ? true : set.pickups, starRate: dd.twist === 'stars' ? 3 : 1, ball: ballSkin(), twist: dd.twist };
+    applyRival(s, tm, dd.rival);
+    setTwoPlayer(false);
+  } else if (ctx === 'kotc') {
+    const k = prog.kotc, rung = KOTC[k.run % KOTC.length];
+    const lu: [string[], string[]] = [[], []];
+    lu[team] = lineup(team, [set.p1]); lu[1 - team] = lineup(1 - team, []);
+    const kits: [number, number] = [0, 0]; kits[team] = set.kit;
+    s = { team, stage: rung.stage, minutes: 4, diff: k.lap > 0 ? 2 : rung.diff, night: rung.night, mode: 'match', lineups: lu, kits,
+      players: 1, catchup: set.catchup, pickups: set.pickups, ball: ballSkin(), target: KOTC_TARGET };
+    applyRival(s, team, rung.rival);
+    setTwoPlayer(false);
   } else {
     const lu: [string[], string[]] = [[], []];
     const t2 = charById(set.p2).team;
@@ -112,7 +161,18 @@ function startMatch() {
     const kits: [number, number] = [0, 0]; kits[team] = set.kit;
     s = { team, stage: set.stage, minutes: set.minutes, diff: set.diff, night: set.night, mode: 'match', lineups: lu, kits,
       players: set.players, versus: set.versus, catchup: set.catchup, pickups: set.pickups, ball: ballSkin() };
+    const tod = curTod();
+    s.night = tod.includes('night'); s.look = LOOKS[tod] || '';
+    applyRival(s, team, set.players >= 2 && set.versus ? null : set.rival);
     setTwoPlayer(set.players >= 2);
+  }
+  if (s.mode === 'match') {
+    const lv: Record<string, number> = {};
+    for (const id of Object.keys(prog.xp)) lv[id] = levelOf(prog.xp[id]);
+    s.levels = lv;
+    s.levelTeams = s.versus && (s.players || 1) >= 2 ? [0, 1] : [s.team];
+    s.challenges = set.crowd;
+    s.trail = prog.equip.trail; s.celeb = prog.equip.celeb;
   }
   s.autoSwitch = set.autosw === 1 || (set.autosw === 0 && usingTouch);
   match = new Match(STAGES[s.stage], s);
@@ -197,9 +257,12 @@ const optY = () => { const n = optionRows().length, dy = n > 8 ? 17 : 20; return
 // ------------------------------------------------------------------ screen rows
 function menuRows(): Row[] {
   return [
-    { label: 'EXHIBITION', go: () => { ctx = 'ex'; screen = 'setup'; row = 5; } },
+    { label: 'EXHIBITION', go: () => { ctx = 'ex'; screen = 'setup'; row = 6; } },
     { label: 'CHALK CUP', go: () => { ctx = 'cup'; screen = 'cup'; row = 0; cupNote = ''; } },
+    { label: 'KING OF THE COURT', go: () => { ctx = 'kotc'; screen = 'kotc'; row = 0; } },
+    { label: 'DAILY CHALLENGE', go: () => { ctx = 'daily'; screen = 'daily'; row = 0; } },
     { label: 'MINI-GAMES', go: () => { ctx = 'mini'; screen = 'minis'; row = miniIdx; } },
+    { label: 'SHOP', go: () => { screen = 'shop'; row = 0; shopTop = 0; } },
     { label: 'STICKER BOOK', go: () => { screen = 'stickers'; row = 0; stickerTab = 0; } },
     { label: 'OPTIONS', go: () => { screen = 'options'; row = 0; } },
   ];
@@ -207,10 +270,11 @@ function menuRows(): Row[] {
 function setupRows(): Row[] {
   return [
     { label: 'STAGE', value: () => STAGES[set.stage].name.toUpperCase(), change: d => { set.stage = (set.stage + STAGES.length + d) % STAGES.length; save(); } },
-    { label: 'TIME OF DAY', value: () => (set.night ? 'NIGHT' : 'DAY'), change: () => { set.night = !set.night; save(); } },
+    { label: 'TIME OF DAY', value: () => TOD_NAMES[curTod()], change: d => { const L = TODS(); set.tod = L[(L.indexOf(curTod()) + L.length + d) % L.length]; set.night = set.tod.includes('night'); save(); } },
     { label: 'MATCH TIME', value: () => `${set.minutes} MIN`, change: d => { set.minutes = MINUTES[(MINUTES.indexOf(set.minutes) + MINUTES.length + d) % MINUTES.length] ?? 3; save(); } },
     { label: 'LEVEL', value: () => LEVELS[set.diff], change: d => { set.diff = (set.diff + 3 + d) % 3; save(); } },
     { label: 'PLAYERS', value: () => PLAYERS[set.players < 2 ? 0 : set.versus ? 2 : 1], change: d => { const i = ((set.players < 2 ? 0 : set.versus ? 2 : 1) + 3 + d) % 3; set.players = i ? 2 : 1; set.versus = i === 2; save(); } },
+    { label: 'RIVALS', value: () => (set.players >= 2 && set.versus ? 'N/A IN VERSUS' : rivalById(set.rival)?.name || 'NORMAL'), change: d => { const L = ['', ...RIVALS.map(r => r.id)]; set.rival = L[(L.indexOf(set.rival) + L.length + d) % L.length]; save(); } },
     { label: 'NEXT', big: true, go: () => { screen = 'select'; selStep = 0; } },
   ];
 }
@@ -219,13 +283,15 @@ function optionRows(): Row[] {
     { label: 'MUSIC', value: () => (set.music ? 'ON' : 'OFF'), change: () => { set.music = !set.music; audioSettings.music = set.music; music(set.music); save(); } },
     { label: 'CATCH-UP HELP', value: () => (set.catchup ? 'ON' : 'OFF'), change: () => { set.catchup = !set.catchup; save(); } },
     { label: 'CHALK STARS', value: () => (set.pickups ? 'ON' : 'OFF'), change: () => { set.pickups = !set.pickups; save(); } },
-    { label: 'BALL', value: () => BALL_SKINS[set.ball] + ([true, unlocked('gold'), unlocked('rainbow')][set.ball] ? '' : ' (LOCKED)'), change: d => { const open = [0, ...(unlocked('gold') ? [1] : []), ...(unlocked('rainbow') ? [2] : [])]; set.ball = open[(open.indexOf(set.ball) + open.length + d) % open.length] ?? 0; save(); } },
+    { label: 'BALL', value: () => BALL_SKINS[set.ball] + (BALL_OPEN()[set.ball] ? '' : ' (LOCKED)'), change: d => { const open = BALL_OPEN().map((o, i) => (o ? i : -1)).filter(i => i >= 0); set.ball = open[(open.indexOf(set.ball) + open.length + d) % open.length] ?? 0; save(); } },
+    { label: 'CROWD CHALLENGES', value: () => (set.crowd ? 'ON' : 'OFF'), change: () => { set.crowd = !set.crowd; save(); } },
+    { label: 'REPLAYS', value: () => (set.replays ? 'ON' : 'OFF'), change: () => { set.replays = !set.replays; save(); } },
     { label: 'SCREEN SIZE', value: () => SCREEN_NAMES[set.screen] ?? 'FULL', change: d => { set.screen = (set.screen + 3 + d) % 3; save(); fit(); } },
     ...(canFull ? [{ label: 'FULL SCREEN', value: () => (isFull() ? 'ON' : 'OFF'), change: () => goFull(!isFull()) }] : []),
     { label: 'AUTO SWITCH', value: () => ['TOUCH ONLY', 'ON', 'OFF'][set.autosw] ?? 'TOUCH ONLY', change: d => { set.autosw = (set.autosw + 3 + d) % 3; save(); } },
     { label: 'TOUCH BUTTONS', go: () => { screen = 'touchedit'; setTouchEdit(true); } },
     { label: 'CONTROLS', go: () => { screen = 'controls'; } },
-    { label: 'BACK', go: () => { screen = 'menu'; row = 4; } },
+    { label: 'BACK', go: () => { screen = 'menu'; row = 7; } },
   ];
 }
 function cupRows(): Row[] {
@@ -238,7 +304,7 @@ function cupRows(): Row[] {
   ];
 }
 function minisRows(): Row[] {
-  return [...MINIS.map((mn, i) => ({ label: mn.name, go: () => { miniIdx = i; screen = 'select' as Screen; selStep = 0; } })), { label: 'BACK', go: () => { screen = 'menu'; row = 2; } }];
+  return [...MINIS.map((mn, i) => ({ label: mn.name, go: () => { miniIdx = i; screen = 'select' as Screen; selStep = 0; } })), { label: 'BACK', go: () => { screen = 'menu'; row = 4; } }];
 }
 
 // ------------------------------------------------------------------ tick
@@ -256,11 +322,15 @@ function tick(dt: number) {
     if (pressed('start') || pr.a || pr.b || pr.c || clickAt) { sfx('ok'); screen = 'menu'; row = 0; clickAt = null; }
   } else if (screen === 'menu') { if (back()) { screen = 'title'; return; } listInput(menuRows(), MENU_Y); }
   else if (screen === 'setup') { if (back()) { screen = 'menu'; row = 0; return; } listInput(setupRows(), SETUP_Y); }
-  else if (screen === 'options') { if (back()) { screen = 'menu'; row = 4; return; } listInput(optionRows(), optY()); }
+  else if (screen === 'shop') shopInput();
+  else if (screen === 'daily') { if (back()) { screen = 'menu'; row = 3; return; } listInput(dailyRows(), [232, 254]); }
+  else if (screen === 'kotc') { if (back()) { screen = 'menu'; row = 2; return; } listInput(kotcRows(), [232, 254]); }
+  else if (screen === 'replay' || screen === 'highlights') replayInput(dt);
+  else if (screen === 'options') { if (back()) { screen = 'menu'; row = 7; return; } listInput(optionRows(), optY()); }
   else if (screen === 'touchedit') touchEditInput();
   else if (screen === 'controls') { if (back() || confirm() || clickAt) { screen = 'options'; row = optionRows().length - 2; } }
   else if (screen === 'cup') { if (back()) { screen = 'menu'; row = 1; return; } listInput(cupRows(), CUP_Y); }
-  else if (screen === 'minis') { if (back()) { screen = 'menu'; row = 2; return; } listInput(minisRows(), spread(4, 92, 46)); }
+  else if (screen === 'minis') { if (back()) { screen = 'menu'; row = 4; return; } listInput(minisRows(), spread(4, 92, 46)); }
   else if (screen === 'stickers') stickersInput();
   else if (screen === 'select') selectInput(pr);
   else if (screen === 'match') {
@@ -283,6 +353,7 @@ function tick(dt: number) {
     }
     m.step(dt, pads, prs);
     updateCamera(dt);
+    if (record(m)) return;
     if (m.events.includes('half')) { m.events = m.events.filter(e => e !== 'half'); screen = 'half'; halfT = 0; music(false); }
     if (m.phase === 'over' && m.phaseT > (m.mode === 'match' ? 3.2 : 2.2)) { screen = 'results'; resultRow = 0; music(set.music); recordResult(); }
     const h = m.human;
@@ -300,14 +371,14 @@ function tick(dt: number) {
     if (confirm() || (c !== null && c !== undefined)) {
       sfx('ok');
       if (pauseRow === 0) { screen = 'match'; music(set.music); }
-      else { match = null; music(set.music); setTwoPlayer(false); screen = ctx === 'cup' ? 'cup' : ctx === 'mini' ? 'minis' : 'menu'; row = 0; }
+      else { match = null; music(set.music); setTwoPlayer(false); screen = ctx === 'cup' ? 'cup' : ctx === 'mini' ? 'minis' : ctx === 'kotc' ? 'kotc' : ctx === 'daily' ? 'daily' : 'menu'; row = 0; }
     }
   } else if (screen === 'results') {
     match!.step(dt, pads, [{ a: false, b: false, c: false }]);
     const opts = resultOpts();
     if (pressed('left') || pressed('up')) { resultRow = (resultRow + opts.length - 1) % opts.length; sfx('menu'); }
     if (pressed('right') || pressed('down')) { resultRow = (resultRow + 1) % opts.length; sfx('menu'); }
-    const c = clickAt && clickAt.y > 262 ? (clickAt.x < VW / 2 ? 0 : 1) : null;
+    const c = clickAt && clickAt.y > 262 ? (opts.length === 3 ? (clickAt.x < VW / 3 ? 0 : clickAt.x < VW * 2 / 3 ? 1 : 2) : clickAt.x < VW / 2 ? 0 : 1) : null;
     if (c !== null) resultRow = Math.min(c, opts.length - 1);
     if (confirm() || c !== null) { sfx('ok'); opts[resultRow].go(); }
   }
@@ -318,8 +389,8 @@ function hitRows(p: { x: number; y: number }, ys: number[]): number | null {
   for (let i = 0; i < ys.length; i++) if (Math.abs(p.y - ys[i]) < 12 && Math.abs(p.x - VW / 2) < 110) return i;
   return null;
 }
-const MENU_Y = spread(5, 120, 26);
-const SETUP_Y = [56, 166, 182, 198, 214, 230, 252].slice(0, 6).map((y, i) => (i === 5 ? 252 : y));
+const MENU_Y = spread(8, 104, 18);
+const SETUP_Y = [56, 162, 177, 192, 207, 222, 250];
 const CUP_Y = [222, 246, 266];
 
 // ------------------------------------------------------------------ character select
@@ -334,7 +405,7 @@ function selectInput(pr: { a: boolean; b: boolean; c: boolean }) {
   const key = selStep === 0 ? 'p1' : 'p2';
   if (!ids.includes(set[key])) set[key] = ids[0];
   let i = ids.indexOf(set[key]);
-  const goBack = () => { if (selStep === 1) { selStep = 0; return; } screen = ctx === 'ex' ? 'setup' : ctx === 'cup' ? 'cup' : 'minis'; row = 0; };
+  const goBack = () => { if (selStep === 1) { selStep = 0; return; } screen = ctx === 'ex' ? 'setup' : ctx === 'cup' ? 'cup' : ctx === 'kotc' ? 'kotc' : ctx === 'daily' ? 'daily' : 'minis'; row = 0; };
   if (back()) { goBack(); return; }
   if (pressed('left')) { i = (i + ids.length - 1) % ids.length; sfx('menu'); }
   if (pressed('right')) { i = (i + 1) % ids.length; sfx('menu'); }
@@ -366,9 +437,12 @@ function selectInput(pr: { a: boolean; b: boolean; c: boolean }) {
 // ------------------------------------------------------------------ results and progress
 function resultOpts(): { label: string; go: () => void }[] {
   const toMenu = () => { match = null; setTwoPlayer(false); screen = 'menu'; row = 0; };
-  if (ctx === 'cup') return [{ label: 'CONTINUE', go: () => { match = null; screen = 'cup'; row = 0; } }];
+  const hl = clips.length ? [{ label: 'HIGHLIGHTS', go: () => startHighlights() }] : [];
+  if (ctx === 'cup') return [{ label: 'CONTINUE', go: () => { match = null; screen = 'cup'; row = 0; } }, ...hl];
+  if (ctx === 'kotc') return [{ label: 'CONTINUE', go: () => { match = null; screen = 'kotc'; row = 0; } }, ...hl];
+  if (ctx === 'daily') return [{ label: 'CONTINUE', go: () => { match = null; screen = 'daily'; row = 0; } }, ...hl];
   if (ctx === 'mini') return [{ label: 'TRY AGAIN', go: startMatch }, { label: 'MENU', go: () => { match = null; screen = 'minis'; row = miniIdx; } }];
-  return [{ label: 'PLAY AGAIN', go: startMatch }, { label: 'MENU', go: toMenu }];
+  return [{ label: 'PLAY AGAIN', go: startMatch }, ...hl, { label: 'MENU', go: toMenu }];
 }
 let potm: Player | null = null;
 let newBest = false;
@@ -384,6 +458,8 @@ function recordResult() {
     if (key === 'three' && sc >= 15) award('three');
     if (key === 'dunk' && sc >= 75) award('dunk');
     if (key === 'around' && m.mini.spot >= 7) award('around');
+    addCoins(key === 'three' ? sc * 2 : key === 'dunk' ? sc / 3 : sc * 20);
+    giveXp([set.p1], () => 15);
     saveProg(); checkUnlocks(); return;
   }
   potm = [...m.players].sort((a, c) => rating(c, m) - rating(a, m))[0];
@@ -428,23 +504,65 @@ function recordResult() {
       if (run.continues < 0) { prog.cup = null; cupNote = 'CUP OVER'; }
       else cupNote = `LOST: ${run.continues} ${run.continues === 1 ? 'TRY' : 'TRIES'} LEFT`;
     }
+    if (won) addCoins(40);
   }
+  // chalk coins: everyone gets some, winners get more
+  if (m.chalDone >= 3) award('crowd');
+  addCoins((won ? 40 : 15) + m.score[team] / 2 + m.coins);
+  if (ctx === 'kotc') {
+    const k = prog.kotc;
+    if (won) {
+      k.run++; k.best = Math.max(k.best, k.run); addCoins(30);
+      if (k.run % KOTC.length === 0) { k.lap++; award('king'); resultNote.push('KING OF THE COURT! NOW THEY PLAY ON HARD'); }
+      else resultNote.push(`${k.run} IN A ROW! NEXT: ${rivalById(KOTC[k.run % KOTC.length].rival || '')?.name || 'THE CHALK GANG'}`);
+    } else {
+      resultNote.push(k.run ? `KNOCKED OFF AFTER ${k.run} IN A ROW` : 'KNOCKED OFF. TRY AGAIN!');
+      k.run = 0; k.lap = 0;
+    }
+  }
+  if (ctx === 'daily') {
+    const today = todayKey(), d = prog.daily;
+    d.last = today;
+    if (won && d.won !== today) {
+      d.streak = d.won === yesterdayKey() ? d.streak + 1 : 1;
+      d.won = today;
+      addCoins(100 + 20 * Math.min(d.streak, 5));
+      award('daily');
+      resultNote.push(`DAILY DONE! STREAK: ${d.streak} ${d.streak === 1 ? 'DAY' : 'DAYS'}`);
+    } else if (!won && d.won !== today) resultNote.push('SO CLOSE. TRY AGAIN TODAY!');
+  }
+  giveXp(m.players.filter(p => m.ctlTeam.includes(p.team)).map(p => p.def.id), id => {
+    const p = m.players.find(q => q.def.id === id)!;
+    return 20 + 2 * p.st.pts + 5 * (p.st.ast + p.st.stl + p.st.blk);
+  });
   saveProg(); checkUnlocks();
+}
+function giveXp(ids: string[], amount: (id: string) => number) {
+  for (const id of [...new Set(ids)]) {
+    const before = levelOf(prog.xp[id] || 0);
+    prog.xp[id] = (prog.xp[id] || 0) + Math.round(amount(id));
+    const after = levelOf(prog.xp[id]);
+    if (after > before) {
+      fresh_.levels.push(`${charById(id).name.toUpperCase()} REACHED LEVEL ${after}!`);
+      if (after >= 5) award('max');
+    }
+  }
 }
 
 // ------------------------------------------------------------------ sticker book
 let stickerTab = 0;
 function stickersInput() {
-  if (back()) { screen = 'menu'; row = 3; return; }
+  if (back()) { screen = 'menu'; row = 6; return; }
   if (pressed('a') || pressed('b') || pressed('start')) { stickerTab = 1 - stickerTab; sfx('menu'); }
   if (stickerTab === 0) {
-    if (pressed('left')) row = (row + 23) % 24; if (pressed('right')) row = (row + 1) % 24;
-    if (pressed('up')) row = (row + 18) % 24; if (pressed('down')) row = (row + 6) % 24;
+    const N = STICKERS.length;
+    if (pressed('left')) row = (row + N - 1) % N; if (pressed('right')) row = (row + 1) % N;
+    if (pressed('up')) row = Math.max(0, row - 8); if (pressed('down')) row = Math.min(N - 1, row + 8);
   }
   if (clickAt) {
     const { x, y } = clickAt;
     if (y > 20 && y < 36) { stickerTab = x < VW / 2 ? 0 : 1; return; }
-    if (stickerTab === 0 && y > 40 && y < 244) { const c = Math.floor((x - 20) / 80), r = Math.floor((y - 42) / 50); if (c >= 0 && c < 6 && r >= 0 && r < 4) row = r * 6 + c; }
+    if (stickerTab === 0 && y > 40 && y < 244) { const c = Math.floor((x - 14) / 61), r = Math.floor((y - 42) / 50); if (c >= 0 && c < 8 && r >= 0 && r < 4 && r * 8 + c < STICKERS.length) row = r * 8 + c; }
   }
 }
 
@@ -476,9 +594,11 @@ function draw() {
   if (screen === 'menu') {
     bg(0, 10); dim(0.55); logo(46);
     text(g, '3 ON 3 PLAYGROUND HOOPS', VW / 2, 80, 8, '#fff6e6');
-    panel(VW / 2 - 120, 104, 240, 132, 'rgba(45,33,57,0.9)');
+    panel(VW / 2 - 120, 92, 240, 150, 'rgba(45,33,57,0.9)');
     drawList(menuRows(), MENU_Y, 220);
-    text(g, `STICKERS ${prog.stickers.length}/24   WINS ${prog.wins}   CUPS ${prog.cupWins[0] + prog.cupWins[1]}`, VW / 2, 254, 8, '#cbbdd6');
+    text(g, `COINS ${prog.coins}   STICKERS ${prog.stickers.length}/${STICKERS.length}   WINS ${prog.wins}`, VW / 2, 256, 8, '#cbbdd6');
+    const dk = dailyFor(todayKey());
+    if (prog.daily.won !== todayKey()) text(g, `TODAY: ${dk.daily.name}`, VW / 2, 270, 8, Math.floor(t * 2) % 2 ? '#9cf08a' : '#ffd23a', 'center', '', 0);
     backChip(); return;
   }
   if (screen === 'setup') { drawSetup(); return; }
@@ -496,14 +616,25 @@ function draw() {
   if (screen === 'cup') { drawCup(); return; }
   if (screen === 'minis') { drawMinis(); return; }
   if (screen === 'stickers') { drawStickers(); return; }
+  if (screen === 'shop') { drawShop(); return; }
+  if (screen === 'daily') { drawDaily(); return; }
+  if (screen === 'kotc') { drawKotc(); return; }
+  if ((screen === 'replay' || screen === 'highlights') && match && replay) {
+    const f = replay.clip.frames[Math.min(replay.clip.frames.length - 1, Math.floor(replay.i))];
+    drawReplay(g, match, f, replay.clip.caption, replay.clip.colour, t);
+    if (screen === 'highlights') text(g, `HIGHLIGHT ${replay.n + 1} OF ${hlList.length}`, VW / 2, 13, 8, '#ffd23a', 'center', '', 0);
+    return;
+  }
   if (match && ['match', 'pause', 'results', 'half'].includes(screen)) {
     drawMatch(g, match, cam);
     if (screen === 'match' && match.phase === 'intro') {
       const m = match;
       panel(VW / 2 - 140, 112, 280, 52);
       if (m.mode === 'match') {
-        text(g, ctx === 'cup' ? CUP[prog.cup?.round ?? 0].name : m.st.name.toUpperCase(), VW / 2, 126, 16, '#ffd23a');
-        text(g, `${TEAMS[0].name.toUpperCase()} V ${TEAMS[1].name.toUpperCase()}`, VW / 2, 146, 8);
+        text(g, ctx === 'cup' ? CUP[prog.cup?.round ?? 0].name : ctx === 'daily' ? dailyFor(todayKey()).daily.name : ctx === 'kotc' ? `KING OF THE COURT ${prog.kotc.run + 1}` : m.st.name.toUpperCase(), VW / 2, 126, 16, '#ffd23a');
+        text(g, `${m.teamName(0)} V ${m.teamName(1)}`, VW / 2, 146, 8);
+        if (ctx === 'kotc') text(g, `FIRST TO ${KOTC_TARGET} WINS`, VW / 2, 158, 8, '#cbbdd6', 'center', '', 0);
+        if (ctx === 'daily') text(g, dailyFor(todayKey()).daily.blurb.toUpperCase(), VW / 2, 158, 8, '#cbbdd6', 'center', '', 0);
         if (ctx === 'cup') text(g, CUP[prog.cup?.round ?? 0].twist.toUpperCase(), VW / 2, 158, 8, '#cbbdd6', 'center', '', 0);
       } else {
         text(g, MINIS[miniIdx].name, VW / 2, 126, 16, '#ffd23a');
@@ -581,7 +712,11 @@ function drawSelect() {
     }
     if (c.hidden) text(g, 'NEW!', x + cw - 18, 56, 8, '#9cf08a');
     text(g, c.name.toUpperCase(), x + cw / 2, 198, 8, on ? '#ffd23a' : '#fff6e6');
+    const lv = levelOf(prog.xp[id] || 0);
+    for (let k = 0; k < 5; k++) text(g, '*', x + cw / 2 - 16 + k * 8, 58, 8, k < lv ? '#ffd23a' : '#4a3a5a', 'center', '', 0);
   });
+  const lvc = levelOf(prog.xp[cur] || 0);
+  text(g, lvc >= 5 ? 'LEVEL 5: GOLD SUPER (WORTH 4)' : `LEVEL ${lvc}: ${prog.xp[cur] || 0}/${LEVEL_XP[lvc]} XP`, VW / 2, 210, 8, lvc >= 5 ? '#ffd23a' : '#8a7c98', 'center', '', 0);
   const c = charById(cur);
   statBar('SPEED', (c.speed - 0.75) / 0.45, 24, 222); statBar('SHOOT', c.shoot / 0.7, 24, 236); statBar('3 PT', c.three / 0.8, 24, 250);
   statBar('DUNK', c.dunk, 230, 222); statBar('STEAL', c.steal, 230, 236); statBar('BLOCK', c.block, 230, 250);
@@ -737,12 +872,12 @@ function drawStickers() {
   ['STICKERS', 'RECORDS & UNLOCKS'].forEach((s, i) => { panel(i ? VW / 2 + 4 : 70, 22, VW / 2 - 74, 12, stickerTab === i ? '#ffd23a' : '#2d2139'); text(g, s, (i ? VW / 2 + 4 : 70) + (VW / 2 - 74) / 2, 28, 8, stickerTab === i ? INK : '#cbbdd6', 'center', '', 0); });
   if (stickerTab === 0) {
     STICKERS.forEach((s, i) => {
-      const c = i % 6, r = Math.floor(i / 6), x = 20 + c * 80, y = 42 + r * 50;
+      const c = i % 8, r = Math.floor(i / 8), x = 14 + c * 61, y = 42 + r * 50;
       const have = prog.stickers.includes(s.id), on = i === row;
-      panel(x, y, 72, 44, have ? '#fff6e6' : '#2d2139');
-      if (on) { g.strokeStyle = '#ffd23a'; g.lineWidth = 2; g.strokeRect(x - 3, y - 3, 78, 50); }
-      if (have) stickerIcon(s.id, s.icon, x + 36, y + 18, s.colour);
-      else text(g, '?', x + 36, y + 18, 16, '#4a3a5a', 'center', '', 0);
+      panel(x, y, 56, 44, have ? '#fff6e6' : '#2d2139');
+      if (on) { g.strokeStyle = '#ffd23a'; g.lineWidth = 2; g.strokeRect(x - 3, y - 3, 62, 50); }
+      if (have) stickerIcon(s.id, s.icon, x + 28, y + 18, s.colour);
+      else text(g, '?', x + 28, y + 18, 16, '#4a3a5a', 'center', '', 0);
       text(g, String(i + 1), x + 6, y + 37, 8, have ? '#8a7c98' : '#4a3a5a', 'left', '', 0);
     });
     const s = STICKERS[row], have = prog.stickers.includes(s.id);
@@ -835,13 +970,206 @@ function drawResults() {
     newsList(206, 360);
   }
   const opts = resultOpts();
-  opts.forEach((o, i) => text(g, (resultRow === i ? '> ' : '  ') + o.label, opts.length === 1 ? VW / 2 : VW / 2 + (i ? 90 : -90), 273, 8, resultRow === i ? '#ffd23a' : '#fff6e6'));
+  const ox = (i: number) => (opts.length === 1 ? VW / 2 : opts.length === 2 ? VW / 2 + (i ? 90 : -90) : VW / 2 + (i - 1) * 150);
+  opts.forEach((o, i) => text(g, (resultRow === i ? '> ' : '  ') + o.label, ox(i), 273, 8, resultRow === i ? '#ffd23a' : '#fff6e6'));
 }
 function newsList(y: number, x = VW / 2) {
-  const lines = [...fresh_.stickers.map(id => 'STICKER: ' + STICKERS.find(s => s.id === id)!.name), ...fresh_.unlocks.map(id => 'UNLOCKED: ' + UNLOCKS.find(u => u.id === id)!.name)];
+  const lines = [...(fresh_.coins ? [`+${fresh_.coins} COINS (YOU HAVE ${prog.coins})`] : []), ...resultNote, ...fresh_.levels, ...fresh_.stickers.map(id => 'STICKER: ' + (STICKERS.find(s => s.id === id)?.name || id)), ...fresh_.unlocks.map(id => 'UNLOCKED: ' + UNLOCKS.find(u => u.id === id)!.name)];
   if (ctx === 'cup' && cupNote) lines.unshift(cupNote === 'CHAMPIONS' ? 'CHALK CUP CHAMPIONS!' : cupNote);
   const shown = lines.length > 4 ? [...lines.slice(0, 3), `+${lines.length - 3} MORE IN THE STICKER BOOK`] : lines;
-  shown.forEach((s, i) => text(g, s, x, y + i * 12, 8, s.startsWith('UNLOCKED') || s.startsWith('CHALK') ? '#9cf08a' : s.startsWith('+') ? '#cbbdd6' : '#ffd23a', 'center', '', 0));
+  shown.forEach((s, i) => text(g, s, x, y + i * 12, 8, s.startsWith('UNLOCKED') || s.startsWith('CHALK') ? '#9cf08a' : s.includes('COINS') ? '#ffd23a' : s.startsWith('+') ? '#cbbdd6' : s.includes('LEVEL') ? '#ff98b4' : '#ffd23a', 'center', '', 0));
+}
+
+// ------------------------------------------------------------------ replays
+function snap(m: Match): Frame {
+  return {
+    ps: m.players.map(p => ({ x: p.x, y: p.y, z: p.z, anim: p.anim, frame: p.frame, facing: p.facing,
+      act: p.act ? { kind: p.act.kind, t: p.act.t, frame: p.act.frame, data: p.act.data ? { big: p.act.data.big, style: p.act.data.style, scale: p.act.data.scale } : null } : null })),
+    b: { x: m.ball.x, y: m.ball.y, z: m.ball.z, hidden: m.ball.hidden, state: m.ball.state },
+    cam: { x: cam.x, y: cam.y }, time: m.time, rim: [...m.rimShake], net: m.net.map(n => ({ ...n })),
+  };
+}
+// keep the last 5 seconds; turn big plays into clips; maybe show one straight away
+function record(m: Match): boolean {
+  if (m.mode !== 'match' || m.demo) return false;
+  REC.push(snap(m)); if (REC.length > 300) REC.shift();
+  while (m.hl.length) { const h = m.hl.shift()!; pending.push({ ...h, left: 50 }); }
+  let instant: Clip | null = null;
+  for (const q of pending) {
+    if (--q.left > 0) continue;
+    const c: Clip = { frames: REC.slice(-170), value: q.value, caption: q.caption, colour: q.colour, at: m.time };
+    clips.push(c);
+    if (q.value >= 4 && set.replays && m.time - lastInstant > 15 && m.phase !== 'over') instant = c;
+  }
+  pending = pending.filter(q => q.left > 0);
+  if (instant) { lastInstant = m.time; replay = { clip: instant, i: 0, n: 0, mode: 'instant' }; screen = 'replay'; music(false); return true; }
+  return false;
+}
+function startHighlights() {
+  hlList = [...clips].sort((a, c) => c.value - a.value || a.at - c.at).slice(0, 3).sort((a, c) => a.at - c.at);
+  if (!hlList.length) return;
+  replay = { clip: hlList[0], i: 0, n: 0, mode: 'hl' }; screen = 'highlights';
+}
+function replayInput(dt: number) {
+  void dt;
+  if (!replay) { screen = 'match'; return; }
+  const skip = confirm() || pressed('back') || pressed('c') || !!clickAt || !!takeTouchTap();
+  replay.i += 0.5;
+  const end = replay.i >= replay.clip.frames.length - 1;
+  if (screen === 'replay') {
+    if (end || skip) { replay = null; screen = 'match'; music(set.music); }
+    return;
+  }
+  if (pressed('back')) { replay = null; screen = 'results'; return; }
+  if (end || skip) {
+    const n = replay.n + 1;
+    if (n >= hlList.length) { replay = null; screen = 'results'; return; }
+    replay = { clip: hlList[n], i: 0, n, mode: 'hl' };
+  }
+}
+
+// ------------------------------------------------------------------ shop
+const shopRows = () => SHOP.length + 1;
+const SHOP_VIS = 9;
+function isEquipped(it: typeof SHOP[0]) {
+  if (it.kind === 'trail') return prog.equip.trail === it.id;
+  if (it.kind === 'celeb') return prog.equip.celeb === it.id;
+  if (it.kind === 'ball') { const i = ['ball-gold', 'ball-rainbow', 'ball-green', 'ball-sky', 'ball-purple'].indexOf(it.id); return set.ball === [1, 2, 3, 4, 5][i]; }
+  return false;
+}
+let shopMsg = '', shopMsgT = 0;
+function shopPick(i: number) {
+  if (i >= SHOP.length) { screen = 'menu'; row = 5; sfx('ok'); return; }
+  const it = SHOP[i];
+  const have = owns(it.id) || (it.id === 'ball-gold' && unlocked('gold')) || (it.id === 'ball-rainbow' && unlocked('rainbow')) || (it.id === 'kit-away' && unlocked('away')) || (it.id === 'kit-champ' && unlocked('champ'));
+  if (!have) {
+    if (prog.coins < it.price) { sfx('rim'); shopMsg = `YOU NEED ${it.price - prog.coins} MORE COINS`; shopMsgT = 2; return; }
+    prog.coins -= it.price; prog.owned.push(it.id); award('shop'); saveProg(); checkUnlocks(); fresh_.unlocks.length = 0; fresh_.stickers.length = 0; fresh_.coins = 0;
+    sfx('ok'); shopMsg = `BOUGHT ${it.name}!`; shopMsgT = 2;
+  }
+  // equip what you own
+  if (it.kind === 'trail') { prog.equip.trail = prog.equip.trail === it.id && have ? '' : it.id; saveProg(); }
+  else if (it.kind === 'celeb') { prog.equip.celeb = prog.equip.celeb === it.id && have ? '' : it.id; saveProg(); }
+  else if (it.kind === 'ball') { const k = { 'ball-gold': 1, 'ball-rainbow': 2, 'ball-green': 3, 'ball-sky': 4, 'ball-purple': 5 }[it.id] || 0; set.ball = set.ball === k && have ? 0 : k; save(); }
+  else if (it.kind === 'kit') { if (have) { shopMsg = 'PICK KITS ON THE PLAYER SCREEN'; shopMsgT = 2; } }
+  else if (it.kind === 'look') { if (have) { shopMsg = 'PICK IT UNDER TIME OF DAY'; shopMsgT = 2; } }
+  if (have) sfx('menu');
+}
+function shopInput() {
+  shopMsgT = Math.max(0, shopMsgT - 1 / 60);
+  if (back()) { screen = 'menu'; row = 5; return; }
+  const N = shopRows();
+  if (pressed('up')) { row = (row + N - 1) % N; sfx('menu'); }
+  if (pressed('down')) { row = (row + 1) % N; sfx('menu'); }
+  if (pressed('left')) { row = Math.max(0, row - SHOP_VIS); sfx('menu'); }
+  if (pressed('right')) { row = Math.min(N - 1, row + SHOP_VIS); sfx('menu'); }
+  if (row < shopTop) shopTop = row;
+  if (row >= shopTop + SHOP_VIS) shopTop = row - SHOP_VIS + 1;
+  if (confirm()) { shopPick(row); return; }
+  if (clickAt && clickAt.y > 22) {
+    const { x, y } = clickAt;
+    if (x > 300 && y > 222 && y < 250) { shopPick(SHOP.length); return; }
+    if (x > 40 && x < 300 && y > 40 && y < 40 + SHOP_VIS * 20) {
+      const i = shopTop + Math.floor((y - 40) / 20);
+      if (i < SHOP.length) { if (i === row) shopPick(i); else { row = i; sfx('menu'); } }
+    }
+    if (x < 40 && y > 40 && y < 130) { shopTop = Math.max(0, shopTop - SHOP_VIS); row = shopTop; sfx('menu'); }
+    if (x < 40 && y > 130 && y < 220) { shopTop = Math.min(Math.max(0, SHOP.length - SHOP_VIS), shopTop + SHOP_VIS); row = shopTop; sfx('menu'); }
+  }
+}
+function shopIcon(it: typeof SHOP[0], x: number, y: number) {
+  g.fillStyle = INK; g.fillRect(x - 8, y - 8, 16, 16);
+  if (it.kind === 'ball') { g.drawImage(IMG.ball, x - 7, y - 7, 14, 14); g.globalCompositeOperation = 'source-atop'; g.globalCompositeOperation = 'source-over'; g.fillStyle = it.colour; g.globalAlpha = 0.55; g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill(); g.globalAlpha = 1; return; }
+  if (it.id === 'ball-rainbow' || it.id === 'trail-rainbow') { ['#ee3b3b', '#ff7a20', '#ffd23a', '#3cc35a', '#5cc0ff', '#9a5ce8'].forEach((c, k) => { g.fillStyle = c; g.fillRect(x - 6 + k * 2, y - 6, 2, 12); }); return; }
+  g.fillStyle = it.colour; g.fillRect(x - 6, y - 6, 12, 12);
+  text(g, { kit: 'K', trail: '>', celeb: '*', look: '#', ball: 'o' }[it.kind], x, y + 1, 8, INK, 'center', '', 0);
+}
+function drawShop() {
+  bg(2, 6); dim(0.8);
+  text(g, 'SHOP', VW / 2, 16, 16, '#ffd23a');
+  text(g, `COINS ${prog.coins}`, VW - 12, 12, 8, '#ffd23a', 'right', INK, 2);
+  panel(40, 36, 260, SHOP_VIS * 20 + 6, '#2d2139');
+  for (let k = 0; k < SHOP_VIS; k++) {
+    const i = shopTop + k; if (i >= SHOP.length) break;
+    const it = SHOP[i], y = 49 + k * 20, on = i === row;
+    const have = owns(it.id) || (it.id === 'ball-gold' && unlocked('gold')) || (it.id === 'ball-rainbow' && unlocked('rainbow')) || (it.id === 'kit-away' && unlocked('away')) || (it.id === 'kit-champ' && unlocked('champ'));
+    if (on) { g.fillStyle = '#3d2c4c'; g.fillRect(42, y - 9, 256, 18); }
+    shopIcon(it, 56, y);
+    text(g, it.name, 70, y, 8, on ? '#ffd23a' : '#fff6e6', 'left', '', 0);
+    text(g, isEquipped(it) ? 'ON' : have ? 'OWNED' : String(it.price), 290, y, 8, isEquipped(it) ? '#9cf08a' : have ? '#cbbdd6' : prog.coins >= it.price ? '#ffd23a' : '#8a7c98', 'right', '', 0);
+  }
+  if (shopTop > 0) text(g, '^', 28, 60, 8, '#ffd23a');
+  if (shopTop + SHOP_VIS < SHOP.length) text(g, 'v', 28, 200, 8, '#ffd23a');
+  panel(312, 36, 180, 180, '#2d2139');
+  if (row < SHOP.length) {
+    const it = SHOP[row];
+    text(g, KIND_NAMES[it.kind], 402, 50, 8, '#8a7c98', 'center', '', 0);
+    g.save(); g.translate(402, 86); g.scale(2.4, 2.4); shopIcon(it, 0, 0); g.restore();
+    text(g, it.name, 402, 124, 8, '#ffd23a');
+    wrap(it.desc, 402, 142, 160, '#fff6e6', 'center');
+    const have = owns(it.id) || (it.id === 'ball-gold' && unlocked('gold')) || (it.id === 'ball-rainbow' && unlocked('rainbow')) || (it.id === 'kit-away' && unlocked('away')) || (it.id === 'kit-champ' && unlocked('champ'));
+    const act = !have ? `BUY FOR ${it.price}` : it.kind === 'trail' || it.kind === 'celeb' || it.kind === 'ball' ? (isEquipped(it) ? 'TAKE OFF' : 'USE IT') : 'OWNED';
+    panel(332, 186, 140, 18, !have && prog.coins < it.price ? '#4a3a5a' : '#3cc35a');
+    text(g, act, 402, 195, 8, '#ffffff', 'center', '', 0);
+  } else text(g, 'BACK TO THE MENU', 402, 120, 8, '#fff6e6', 'center', '', 0);
+  text(g, (row === SHOP.length ? '> ' : '') + 'BACK', 402, 236, 8, row === SHOP.length ? '#ffd23a' : '#fff6e6');
+  text(g, shopMsgT > 0 ? shopMsg : 'EARN COINS BY PLAYING, WINNING AND STICKERS', VW / 2, 262, 8, shopMsgT > 0 ? '#9cf08a' : '#8a7c98', 'center', '', 0);
+  text(g, usingTouch ? 'TAP AN ITEM, TAP AGAIN TO BUY OR USE' : padNames() ? 'UP/DOWN PICK  A BUY/USE  B BACK' : 'UP/DOWN PICK  K BUY/USE  ESC BACK', VW / 2, 278, 8, '#cbbdd6', 'center', '', 0);
+  backChip();
+}
+
+// ------------------------------------------------------------------ daily challenge
+function dailyRows(): Row[] {
+  const done = prog.daily.won === todayKey();
+  return [
+    { label: done ? 'PLAY AGAIN (FOR FUN)' : 'PLAY TODAY\'S CHALLENGE', big: true, go: () => { set.p1 = dailyFor(todayKey()).starter; startMatch(); } },
+    { label: 'BACK', go: () => { screen = 'menu'; row = 3; } },
+  ];
+}
+function drawDaily() {
+  const dk = dailyFor(todayKey()), dd = dk.daily;
+  bg(dd.stage, 6); dim(0.75);
+  text(g, 'DAILY CHALLENGE', VW / 2, 16, 16, '#ffd23a');
+  panel(56, 36, 400, 172, '#2d2139');
+  text(g, dd.name, VW / 2, 56, 16, '#ff98b4');
+  wrap(dd.blurb, VW / 2, 80, 360, '#fff6e6', 'center');
+  text(g, `${STAGES[dd.stage].name.toUpperCase()}, ${dd.night ? 'NIGHT' : 'DAY'}, ${LEVELS[dd.diff]}, 2 MIN`, VW / 2, 104, 8, '#cbbdd6', 'center', '', 0);
+  face(dk.starter, VW / 2 - 90, 116, 34, 26);
+  text(g, `TODAY YOU PLAY AS ${charById(dk.starter).name.toUpperCase()}`, VW / 2 - 50, 129, 8, TEAMS[charById(dk.starter).team].light, 'left', '', 0);
+  const r = dd.rival ? rivalById(dd.rival) : null;
+  if (r) text(g, `AGAINST ${r.name}: ${r.blurb.toUpperCase()}`, VW / 2, 154, 8, r.colour, 'center', '', 0);
+  const d = prog.daily, done = d.won === todayKey();
+  const live = d.won === todayKey() || d.won === yesterdayKey() ? d.streak : 0;
+  text(g, done ? 'DONE TODAY! COME BACK TOMORROW' : `WIN FOR ${100 + 20 * Math.min(live + 1, 5)} COINS`, VW / 2, 176, 8, done ? '#9cf08a' : '#ffd23a');
+  text(g, `STREAK: ${live} ${live === 1 ? 'DAY' : 'DAYS'}`, VW / 2, 194, 8, '#fff6e6', 'center', '', 0);
+  drawList(dailyRows(), [232, 254], 260);
+  backChip();
+}
+
+// ------------------------------------------------------------------ King of the Court
+function kotcRows(): Row[] {
+  return [
+    { label: prog.kotc.run ? `PLAY GAME ${prog.kotc.run % KOTC.length + 1}` : 'TAKE THE COURT', big: true, go: () => { screen = 'select'; selStep = 0; } },
+    { label: 'BACK', go: () => { screen = 'menu'; row = 2; } },
+  ];
+}
+function drawKotc() {
+  const k = prog.kotc, cur = k.run % KOTC.length;
+  bg(KOTC[cur].stage, 6); dim(0.75);
+  text(g, 'KING OF THE COURT', VW / 2, 16, 16, '#ffd23a');
+  text(g, `WINNER STAYS ON. FIRST TO ${KOTC_TARGET}. LOSE AND YOU START AGAIN.`, VW / 2, 36, 8, '#cbbdd6', 'center', '', 0);
+  KOTC.forEach((rg, i) => {
+    const y = 58 + i * 30, r = rg.rival ? rivalById(rg.rival) : null, now = i === cur, done = i < cur;
+    panel(70, y - 11, 372, 24, now ? '#3d2c4c' : '#2d2139');
+    if (now) { g.strokeStyle = '#ffd23a'; g.lineWidth = 2; g.strokeRect(69, y - 12, 374, 26); }
+    text(g, String(i + 1), 84, y, 8, done ? '#9cf08a' : now ? '#ffd23a' : '#8a7c98');
+    text(g, r ? r.name : 'THE OTHER TEAM', 104, y - 4, 8, r ? r.colour : '#fff6e6', 'left', '', 0);
+    text(g, r ? r.blurb.toUpperCase() : 'A NORMAL GAME TO WARM UP', 104, y + 7, 8, '#8a7c98', 'left', '', 0);
+    text(g, done ? 'BEATEN' : `${LEVELS[k.lap > 0 ? 2 : rg.diff]}${rg.night ? ', NIGHT' : ''}`, 432, y, 8, done ? '#9cf08a' : '#cbbdd6', 'right', '', 0);
+  });
+  text(g, `IN A ROW: ${k.run}   BEST: ${k.best}${k.lap ? `   CROWNS: ${k.lap}` : ''}`, VW / 2, 212, 8, '#ffd23a');
+  drawList(kotcRows(), [232, 254], 260);
+  backChip();
 }
 
 // ------------------------------------------------------------------ boot

@@ -10,9 +10,18 @@ Touch controls: put your left thumb anywhere on the left side and the stick appe
 ## On an Xbox
 Open the link in Microsoft Edge on the Xbox and play with the controller: A shoot, X pass, B super (B goes back in menus), RB/LB turbo, Start or View pauses. The first click or key press switches to full screen (or use Options › FULL SCREEN). Options › SCREEN SIZE shrinks the picture if your TV cuts off the edges; it starts at 95% on Xbox. Add `?xbox` to the address to try the Xbox behaviour on a PC.
 
+## Things to do
+- **Chalk coins and the Shop:** every match, sticker and challenge pays coins. Spend them on balls, kits, turbo trails, score parties and new courts (sunset, snow).
+- **Daily Challenge:** a new twist each day (gale-force wind, 3-point dunks, 4-point circles, rival teams...). Win days in a row for a bigger streak bonus.
+- **King of the Court:** winner stays on, first to 11, five teams in a row from a warm-up to the All-Stars. Lose and you start again.
+- **Rival teams** (Exhibition › RIVALS): Zoom Crew (fast, endless turbo), Double Trouble (twins who swap places), Tall Order (giants who block everything), All-Stars.
+- **In a match:** crowd challenges ("DUNK IT", "MAKE A STEAL"...) for bonus coins; the hype meter under the score fills with big plays and sets off a Chalk Frenzy; chalk 4-point circles appear on the court; press SUPER with the ball before the super is ready to call a play (give-and-go, screen, clear out).
+- **Levels:** each player earns XP and up to 5 stars (a little faster and a better shot per star); at level 5 their super is gold and worth 4.
+- **Replays:** big plays get an instant replay (any button skips; Options › REPLAYS turns them off), and HIGHLIGHTS on the results screen shows the top 3.
+
 ## What's here
 - `index.html`, `icon-*.png`, `manifest.webmanifest`, `sw.js`: the playable game served by GitHub Pages (built output, one self-contained HTML file).
-- `source/game`: TypeScript source (`src/`), drawn assets (`assets/`), `build.mjs`, HTML template, `bot-test.js` balance test.
+- `source/game`: TypeScript source (`src/`), drawn assets (`assets/`), `build.mjs`, HTML template, `bot-test.js` balance test, `xbox-test.js`, `touch-test.js` and `loop-test.js` (shop, daily, King of the Court, replays) browser checks.
 - `source/art`: Python/Pillow scripts that draw every character, animation and court.
 
 ## Build

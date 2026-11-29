@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
   const p = await ctx.newPage();
   const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && errs.push(m.text()));
   await p.addInitScript(() => {
-    localStorage.clear();
+    localStorage.clear(); localStorage.setItem('chalkcourt.settings', JSON.stringify({ replays: false }));
     const pad = { id: 'Xbox Wireless Controller (STANDARD GAMEPAD)', index: 0, connected: true, mapping: 'standard', timestamp: 0,
       axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) };
     window.__pad = pad;
@@ -22,7 +22,7 @@ const { chromium } = require('playwright');
   await btn(0); await p.waitForTimeout(300);
   console.log('after A on title:', await scr());
   // menu: down x4 to OPTIONS
-  for (let i = 0; i < 4; i++) await btn(13);
+  for (let i = 0; i < 7; i++) await btn(13);
   await btn(0); console.log('options?', await scr());
   await p.screenshot({ path: 'xb-options.png' });
   const size = await p.evaluate(() => document.getElementById('game').style.width);

@@ -5,6 +5,7 @@ import type { Pad } from './input';
 
 export const GRAV = 620;
 const RIM_Z = 77;
+import { CHALLENGES, Challenge, Trick } from './extras';
 export type ActKind = 'shoot' | 'dunk' | 'special' | 'pass' | 'steal' | 'block' | 'fall' | 'celebrate' | 'shove';
 const ACT: Record<ActKind, number[]> = {
   shoot: [0.1, 0.08, 0.1, 0.12, 0.22],
@@ -30,6 +31,7 @@ export interface Player {
   turbo: number; turboOn: boolean; aiTurbo: boolean; hot: boolean; streak: number;
   skid: number; catchT: number; lastFacing: number; stepT: number;
   sheet: string; st: Stats; buff: string | null; buffT: number;
+  scale?: number; spdK?: number; lvl?: number; screened?: number;
 }
 export interface Stats { pts: number; ast: number; reb: number; stl: number; blk: number; dnk: number; thr: number }
 export type Mode = 'match' | 'three' | 'dunk' | 'around';
@@ -60,6 +62,11 @@ export interface Settings {
   mode?: Mode; lineups?: [string[], string[]]; kits?: [number, number]; players?: number; versus?: boolean;
   catchup?: boolean; pickups?: boolean; starRate?: number; ball?: number;
   autoSwitch?: boolean;   // on defence, always control the teammate nearest the ball
+  tricks?: [Trick, Trick]; names?: [string, string]; nameColours?: [string, string];
+  target?: number;         // first to this many points wins (King of the Court)
+  twist?: string;          // daily challenge twist
+  levels?: Record<string, number>; levelTeams?: number[];
+  challenges?: boolean; trail?: string; celeb?: string; look?: string;
 }
 export interface Mini { score: number; rack: number; ball: number; spot: number; attempt: number; cards: number[] | null; cardsT: number; feedT: number; attemptT: number; last: string }
 export interface Burst { x: number; y: number; z: number; text: string; t: number; colour: string }
@@ -96,6 +103,13 @@ export class Match {
   banner: { text: string; sub: string; t: number; colour: string; face?: string; team?: number } | null = null;
   freeze = 0; cheer = 0; zoom = 0; zoomAt = { x: 0, y: 0, z: 0 }; bursts: Burst[] = []; decals: Decal[] = []; net = [{ s: 0, t: 0 }, { s: 0, t: 0 }];
   time = 0; events: string[] = []; demo = false;
+  // round 2: hype & frenzy, crowd challenges, 4-point circle, play calls, highlights
+  hype = [0, 0]; frenzy = [0, 0];
+  chal: { c: Challenge; t: number; team: number } | null = null; chalT = 18; chalDone = 0;
+  four: { x: number; y: number; t: number; team: number } | null = null; fourT = 24;
+  play: ({ kind: 'cut' | 'screen' | 'clear'; t: number; who: Player | null } | null)[] = [null, null];
+  twinT = 8; coins = 0;
+  hl: { value: number; caption: string; colour: string }[] = [];
 
   constructor(st: StageMeta, s: Settings) {
     this.st = st; this.s = s; this.d = DIFF[s.diff];
@@ -127,6 +141,12 @@ export class Match {
       return;
     }
     for (const t of [0, 1]) lineups[t].slice(0, 3).forEach((id, i) => add(id, i, t));
+    for (const p of this.players) {
+      const tr = s.tricks?.[p.team] || 'none';
+      if (tr === 'giants') { p.scale = 1.3; p.spdK = 0.9; }
+      if (tr === 'speed') p.spdK = 1.18;
+      if (s.levels && s.levelTeams?.includes(p.team)) p.lvl = s.levels[p.def.id] || 0;
+    }
     const find = (t: number, i: number) => this.players.find(p => p.team === t && p.idx === i)!;
     this.ctl = [find(s.team, 0)]; this.ctlTeam = [s.team];
     if ((s.players || 1) >= 2) {
@@ -201,6 +221,7 @@ export class Match {
     this.updateBoost();
     this.updateWind(dt);
     this.updateStars(dt);
+    if (this.phase === 'play') this.updateRound2(dt);
     this.switchCool = Math.max(0, this.switchCool - dt);
     this.chooseHuman();
     for (const p of this.players) {
@@ -228,7 +249,7 @@ export class Match {
   updateWind(dt: number) {
     if (!this.windy) return;
     this.windT -= dt;
-    if (this.windT <= 0) { this.windT = 5 + Math.random() * 5; this.windTo = (Math.random() * 2 - 1); if (Math.abs(this.windTo) < 0.25) this.windTo = 0; }
+    if (this.windT <= 0) { this.windT = 5 + Math.random() * 5; this.windTo = (Math.random() * 2 - 1); if (Math.abs(this.windTo) < 0.25) this.windTo = 0; if (this.s.twist === 'gale') this.windTo = (Math.random() < 0.5 ? -1 : 1) * (0.85 + Math.random() * 0.15); }
     this.wind += (this.windTo - this.wind) * Math.min(1, dt * 0.8);
   }
 
@@ -261,6 +282,156 @@ export class Match {
     if (this.hum(p)) { this.starsGot[p.team]++; if (this.starsGot[p.team] >= 3) this.flags.add('stars'); }
     if (st.kind === 'super') this.gain(p, 50);
     else { p.buff = st.kind; p.buffT = st.kind === 'turbo' ? 7 : 10; if (st.kind === 'turbo') p.turbo = 100; }
+  }
+
+  // ------------------------------------------------------------ round 2: hype, challenges, 4-pt circle, plays, tricks
+  /** something good happened for p's team: fill hype, tick off crowd challenges */
+  note(kind: string, p: Player, extra = 0) {
+    if (this.mode !== 'match') return;
+    const t = p.team;
+    const gainH: Record<string, number> = { score: 8, dunk: 14, fly: 24, oop: 32, three: 14, super: 22, steal: 12, block: 16, assist: 6, four: 20 };
+    if (!this.frenzy[t]) {
+      this.hype[t] = Math.min(100, this.hype[t] + (gainH[kind] || 0) * (this.s.twist === 'hype2' ? 2 : 1));
+      if (this.hype[t] >= 100) {
+        this.frenzy[t] = 10; this.hype[t] = 0;
+        this.banner = { text: 'CHALK FRENZY!', sub: `${this.teamName(t)}: faster, steadier, endless turbo`, t: 0, colour: '#ff98b4' };
+        this.flash = 0.6; this.cheer = 3; sfx('ready'); sfx('cheer');
+        if (this.hum(p)) this.flags.add('frenzy');
+      }
+    }
+    const ch = this.chal;
+    if (ch && ch.team === t && (ch.c.id === kind || (ch.c.id === 'dunk' && kind === 'fly'))) {
+      this.chalDone++;
+      for (const q of this.teamOf(t)) this.gain(q, 35);
+      this.hype[t] = Math.min(99, this.hype[t] + 15);
+      this.coins += 10;
+      this.pop('CHALLENGE DONE! +SUPER', '#9cf08a');
+      sfx('ready');
+      this.chal = null; this.chalT = 14 + Math.random() * 10;
+    }
+    void extra;
+  }
+  teamName(t: number) { return this.s.names?.[t] || (t === 0 ? 'BURROW BUNCH' : 'CHALK GANG'); }
+  scored(shooter: Player, sh: Shot) {
+    const big = sh.kind === 'dunk' && shooter.act?.data?.big;
+    this.note('score', shooter);
+    if (sh.kind === 'dunk') this.note(big ? 'fly' : 'dunk', shooter);
+    if (sh.kind === 'special') this.note('super', shooter);
+    if (sh.oop) this.note('oop', shooter);
+    if (sh.pts === 3 && sh.kind === 'jump') this.note('three', shooter);
+    if (sh.pts === 4 && sh.kind === 'jump') { this.note('four', shooter); this.pop('FOUR POINTER!', '#ff7a20'); this.four = null; this.fourT = 26 + Math.random() * 14; this.burst(shooter.x, shooter.y, 60, 'FOUR!', '#ff7a20'); if (this.hum(shooter)) this.flags.add('four'); }
+    const lp = this.lastPass;
+    if (lp && lp.to === shooter && lp.from.team === shooter.team && this.time - lp.t < 4) this.note('assist', shooter);
+    // score party for your team (bought in the shop)
+    const ct = this.s.celeb;
+    if (ct && this.s.levelTeams?.includes(shooter.team)) this.celebrate(ct, sh.to);
+    // highlight value for replays
+    const buzzer = !this.overtime && this.clock < 2 && this.clock >= 0;
+    let v = 0, cap = '';
+    if (sh.oop) { v = 5; cap = `${sh.oop.def.name.toUpperCase()} TO ${shooter.def.name.toUpperCase()}: ALLEY-OOP`; }
+    else if (big) { v = 4; cap = `${shooter.def.name.toUpperCase()}: FLYING DUNK`; }
+    else if (sh.kind === 'special') { v = 4; cap = `${shooter.def.name.toUpperCase()}: ${shooter.def.special.toUpperCase()}`; }
+    else if (sh.pts >= 4) { v = 4; cap = `${shooter.def.name.toUpperCase()}: FOUR POINTER`; }
+    else if (sh.kind === 'dunk') { v = 2; cap = `${shooter.def.name.toUpperCase()}: SLAM DUNK`; }
+    else if (sh.pts === 3) { v = 2; cap = `${shooter.def.name.toUpperCase()}: THREE`; }
+    if (buzzer || this.overtime) { v = Math.max(v, 5); cap = `${shooter.def.name.toUpperCase()}: ${this.overtime ? 'GOLDEN BASKET' : 'BUZZER BEATER'}`; }
+    if (v) this.hl.push({ value: v, caption: cap, colour: shooter.def.colour });
+  }
+  celebrate(kind: string, at: { x: number; y: number; z: number }) {
+    const cols = ['#ffd23a', '#ff98b4', '#5cc0ff', '#9cf08a', '#ff7a20', '#9a5ce8'];
+    if (kind === 'celeb-confetti') for (const c of cols) this.sparkle(at.x - this.dir(0) * 0, at.y, at.z + 10, c, 6);
+    if (kind === 'celeb-fireworks') for (let i = 0; i < 4; i++) this.sparkle(at.x + (Math.random() - 0.5) * 160, at.y - 40 + Math.random() * 30, 130 + Math.random() * 40, cols[i % cols.length], 12);
+    if (kind === 'celeb-chalk') for (const c of cols) for (let i = 0; i < 3; i++) this.dust(at.x + (Math.random() - 0.5) * 40, at.y + (Math.random() - 0.5) * 20, c);
+  }
+  updateRound2(dt: number) {
+    for (const t of [0, 1]) {
+      if (this.frenzy[t] > 0) { this.frenzy[t] = Math.max(0, this.frenzy[t] - dt); if (!this.frenzy[t]) this.pop('FRENZY OVER', '#cbbdd6', false); }
+      else this.hype[t] = Math.max(0, this.hype[t] - dt * 1.2);
+    }
+    // crowd challenges (for the team you control; none in versus)
+    if (this.s.challenges && !(this.s.versus && (this.s.players || 1) >= 2)) {
+      if (this.chal) {
+        this.chal.t -= dt;
+        if (this.chal.t <= 0) { this.pop('CHALLENGE MISSED', '#8a7c98', false); this.chal = null; this.chalT = 16 + Math.random() * 10; }
+      } else if ((this.chalT -= dt) <= 0 && this.clock > 12) {
+        const c = CHALLENGES[Math.floor(Math.random() * CHALLENGES.length)];
+        this.chal = { c, t: c.time, team: this.ctlTeam[0] }; sfx('menu');
+      }
+    }
+    // 4-point chalk circle
+    const fourRate = this.s.twist === 'four' ? 0.35 : 1;
+    if (this.four) { this.four.t -= dt; if (this.four.t <= 0) { this.four = null; this.fourT = (22 + Math.random() * 14) * fourRate; } }
+    else if ((this.fourT -= dt) <= 0) {
+      const team = Math.random() < 0.5 ? 0 : 1, r = this.rim(team), a = (Math.random() - 0.5) * 1.6;
+      const c = this.clampPt({ x: r.x - this.dir(team) * Math.cos(a) * 195 * 1.18, y: r.y + Math.sin(a) * 122 * 1.05 });
+      this.four = { x: c.x, y: c.y, t: 14, team };
+      this.pop(`4-POINT CIRCLE: ${team === this.ctlTeam[0] ? 'YOURS' : 'THEIRS'}!`, '#ff7a20', false); sfx('ready');
+    }
+    // play calls run out; the computer calls plays now and then
+    for (const t of [0, 1]) {
+      const pc = this.play[t];
+      if (pc) { pc.t -= dt; if (pc.t <= 0 || this.ball.holder?.team !== t) this.play[t] = null; }
+      else if (!this.ctlTeam.includes(t) && this.ball.holder?.team === t && Math.random() < dt * 0.12) this.callPlay(t, true);
+    }
+    // screens: a defender who runs into a screener is slowed for a moment
+    for (const t of [0, 1]) {
+      const pc = this.play[t];
+      if (pc?.kind !== 'screen' || !pc.who) continue;
+      for (const o of this.teamOf(1 - t)) {
+        if ((o.screened || 0) <= 0 && Math.abs(o.x - pc.who.x) < 16 && Math.abs(o.y - pc.who.y) < 10) { o.screened = 0.9; this.pop('SCREENED!', '#5cc0ff', false); }
+      }
+    }
+    for (const p of this.players) if (p.screened) p.screened = Math.max(0, p.screened - dt);
+    // the twins swap places to shake off their markers
+    for (const t of [0, 1]) {
+      if (this.s.tricks?.[t] !== 'twins') continue;
+      if ((this.twinT -= dt) > 0) continue;
+      this.twinT = 7 + Math.random() * 4;
+      const ids = this.teamOf(t).map(p => p.def.id);
+      const twins = this.teamOf(t).filter(p => ids.filter(i => i === p.def.id).length > 1 && !p.act);
+      if (twins.length === 2) {
+        const [a, b] = twins; [a.x, b.x] = [b.x, a.x]; [a.y, b.y] = [b.y, a.y];
+        this.puff(a.x, a.y, 6); this.puff(b.x, b.y, 6); this.pop('SWAP!', '#ff98b4', false); sfx('swipe');
+      }
+    }
+    // turbo trails (bought in the shop) for your team
+    const tr = this.s.trail;
+    if (tr) for (const p of this.players) {
+      if (!p.turboOn || !this.s.levelTeams?.includes(p.team) || Math.random() > 0.6) continue;
+      const bx = p.x - p.facing * 10, by = p.y;
+      if (tr === 'trail-fire') this.dust(bx, by, Math.random() < 0.5 ? '#ff7a20' : '#ffd23a');
+      else if (tr === 'trail-stars') this.sparkle(bx, by, 14, '#ffd23a', 1);
+      else this.dust(bx, by, ['#ee3b3b', '#ff7a20', '#ffd23a', '#3cc35a', '#5cc0ff', '#9a5ce8'][Math.floor(this.time * 12) % 6]);
+    }
+  }
+  callPlay(team: number, ai = false) {
+    const order: ('cut' | 'screen' | 'clear')[] = ['cut', 'screen', 'clear'];
+    const cur = this.play[team];
+    const kind = ai ? order[Math.floor(Math.random() * 3)] : order[cur ? (order.indexOf(cur.kind) + 1) % 3 : 0];
+    const holder = this.ball.holder;
+    const mates = this.teamOf(team).filter(p => p !== holder);
+    let who: Player | null = null;
+    if (holder && mates.length) {
+      if (kind === 'cut') who = mates.sort((a, c) => Math.abs(this.rim(team).x - a.x) - Math.abs(this.rim(team).x - c.x))[0];
+      if (kind === 'screen') who = mates.sort((a, c) => Math.hypot(a.x - holder.x, a.y - holder.y) - Math.hypot(c.x - holder.x, c.y - holder.y))[0];
+    }
+    this.play[team] = { kind, t: 7, who };
+    const names = { cut: 'GIVE AND GO', screen: 'SCREEN', clear: 'CLEAR OUT' };
+    this.pop('PLAY: ' + names[kind], this.ctlTeam.includes(team) ? '#b4e4ff' : '#ff8a7a', false);
+    if (!ai) sfx('menu');
+    if (!ai && this.ctlTeam.includes(team)) this.flags.add('play');
+  }
+  playSpot(p: Player): { x: number; y: number } | null {
+    const pc = this.play[p.team], holder = this.ball.holder;
+    if (!pc || !holder || holder === p) return null;
+    const r = this.rim(p.team), s = this.dir(p.team);
+    if (pc.kind === 'cut' && pc.who === p) return this.clampPt({ x: r.x - s * 36, y: r.y + (p.y < r.y ? -18 : 18) });
+    if (pc.kind === 'screen' && pc.who === p) {
+      const guard = this.teamOf(1 - p.team).sort((a, c) => Math.hypot(a.x - holder.x, a.y - holder.y) - Math.hypot(c.x - holder.x, c.y - holder.y))[0];
+      if (guard) return this.clampPt({ x: guard.x + (guard.x - holder.x) * 0.15 + s * 4, y: guard.y + (guard.y - holder.y) * 0.15 });
+    }
+    if (pc.kind === 'clear') return this.clampPt({ x: r.x - s * 60, y: p.idx % 2 ? this.y0 + 14 : this.y1 - 12 });
+    return null;
   }
 
   endOfTime() {
@@ -465,6 +636,8 @@ export class Match {
     // ball carriers you control move faster than defenders so you can drive past them
     if (this.ball.holder === p) s *= this.mode === 'three' ? 0 : this.isCtl(p) ? 1.14 : 0.93;
     if (p.inHaz?.kind === 'sand') s *= 0.55;
+    s *= (p.spdK || 1) * (1 + 0.015 * (p.lvl || 0)) * (this.frenzy[p.team] > 0 ? 1.06 : 1);
+    if ((p.screened || 0) > 0) s *= 0.4;
     return s;
   }
 
@@ -476,7 +649,7 @@ export class Match {
     const wantTurbo = isHuman ? pad.t : p.aiTurbo;
     p.turboOn = !!wantTurbo && p.turbo > 1 && Math.hypot(p.vx, p.vy) > 40 && !p.act;
     const sand = p.inHaz?.kind === 'sand';
-    if (p.turboOn) { if (p.buff !== 'turbo') p.turbo = Math.max(0, p.turbo - dt * (sand ? 60 : 30)); if (Math.random() < 0.35) this.dust(p.x - p.facing * 8, p.y + 1, p.buff === 'turbo' ? '#5cc0ff' : '#ffffff'); }
+    if (p.turboOn) { if (p.buff !== 'turbo' && !this.frenzy[p.team] && (p.spdK || 1) <= 1) p.turbo = Math.max(0, p.turbo - dt * (sand ? 60 : 30)); if (Math.random() < 0.35) this.dust(p.x - p.facing * 8, p.y + 1, p.buff === 'turbo' ? '#5cc0ff' : '#ffffff'); }
     else if (!wantTurbo) p.turbo = Math.min(100, p.turbo + dt * 16 * (this.boost[p.team] ? 1.5 : 1));
     if (p.act) { this.updateAct(p, dt); return; }
     let mx = 0, my = 0;
@@ -540,6 +713,7 @@ export class Match {
     }
     if (b.holder === p) {
       if (pr.c && p.energy >= 100) return this.doSpecial(p);
+      if (pr.c) return this.callPlay(p.team);
       if (pr.b) {
         const dk = this.canDunk(p, turbo);
         if (dk) return this.doDunk(p, dk === 2);
@@ -690,7 +864,7 @@ export class Match {
     if (c.act && c.act.kind !== 'pass') ch *= me ? 0.8 : 0.5;
     if (sticky) { ch = 1; p.buff = null; }
     if (Math.random() < ch) {
-      sfx('steal'); this.pop(sticky ? 'STICKY STEAL!' : 'STEAL!', '#9cf08a', false); p.st.stl++;
+      sfx('steal'); this.pop(sticky ? 'STICKY STEAL!' : 'STEAL!', '#9cf08a', false); p.st.stl++; this.note('steal', p);
       if (c.act && (c.act.kind === 'shoot' || c.act.kind === 'special' || c.act.kind === 'dunk')) { c.act = null; c.z = 0; }
       c.noGrab = 0.5;
       this.gain(p, 15);
@@ -729,14 +903,15 @@ export class Match {
     if (b.state === 'shot' && sh && sh.kind !== 'special' && sh.shooter.team !== p.team && sh.t < 0.18) target = sh.shooter;
     if (!target) return;
     const tx = b.state === 'shot' ? b.x : target.x, ty = b.state === 'shot' ? b.y : target.y;
-    if (Math.abs(tx - p.x) > 30 || Math.abs(ty - p.y) > 18) return;
-    let ch = 0.18 + 0.5 * p.def.block;
+    const reachK = p.scale || 1;
+    if (Math.abs(tx - p.x) > 30 * reachK || Math.abs(ty - p.y) > 18 * reachK) return;
+    let ch = (0.18 + 0.5 * p.def.block) * (reachK > 1 ? 1.35 : 1);
     if (target.act?.kind === 'dunk') ch *= this.isCtl(target) ? 0.4 : 0.55;
     if (!this.isCtl(p)) ch *= this.hum(p) ? 1.1 : this.d.block * 1.2;
     else ch *= this.d.help;
     if (p.act) p.act.data.tried = true;
     if (Math.random() < ch) {
-      sfx('block'); this.pop('BLOCKED!', '#7ab4ff'); this.shake = 4; this.cheer = 1.2; p.st.blk++;
+      sfx('block'); this.pop('BLOCKED!', '#7ab4ff'); this.shake = 4; this.cheer = 1.2; p.st.blk++; this.note('block', p);
       this.burst(target.x + target.facing * 8, target.y, Math.max(40, p.z + 50), 'REJECTED!', '#7ab4ff');
       if (target.act) { target.act = null; target.z = 0; }
       b.holder = null; b.shot = null; b.state = 'loose';
@@ -774,7 +949,11 @@ export class Match {
     if (b.holder !== p) return;
     const r = this.rim(p.team);
     const d = Math.hypot((p.x - r.x) / 195, (p.y - r.y) / 122);
-    const pts = kind === 'special' ? 3 : d > 1.0 ? 3 : 2;
+    let pts = kind === 'special' ? 3 : d > 1.0 ? 3 : 2;
+    if (kind === 'special' && (p.lvl || 0) >= 5) pts = 4;                       // max level: gold super
+    if (kind === 'dunk' && this.s.twist === 'dunk3') pts = 3;
+    const fc = this.four;
+    if (kind === 'jump' && fc && fc.team === p.team && Math.hypot((p.x - fc.x) / 24, (p.y - fc.y) / 11) <= 1) pts = 4;
     let chance: number;
     const timing: number | undefined = p.act?.data?.timing;
     if (kind === 'special') chance = 0.93;
@@ -790,6 +969,8 @@ export class Match {
       // rooftop wind: helps shots going with it, hurts shots into it, more the longer the shot
       if (this.windy) base += this.wind * this.dir(p.team) * 0.14 * Math.min(1.2, d);
       if (this.boost[p.team]) base += 0.06;
+      if (this.frenzy[p.team] > 0) base += 0.12;
+      base += 0.02 * (p.lvl || 0);
       if (p.buff === 'aim') { base += 0.3; p.buff = null; this.sparkle(p.x, p.y, 60, '#ff98b4', 6); }
       if (timing !== undefined) {
         const off = Math.abs(timing - 0.5);
@@ -871,7 +1052,7 @@ export class Match {
       const guards = this.teamOf(p.team).filter(q => Math.hypot(q.x - carrier.x, q.y - carrier.y) < 40);
       const nearest = this.teamOf(p.team).filter(q => !this.isCtl(q))
         .sort((a, c) => Math.hypot(a.x - carrier.x, a.y - carrier.y) - Math.hypot(c.x - carrier.x, c.y - carrier.y))[0];
-      if (!guards.length && nearest === p) mark = carrier;
+      if (!guards.length && nearest === p && this.play[carrier.team]?.kind !== 'clear') mark = carrier;
     }
     const gx = mark.x + (myRim.x - mark.x) * 0.12, gy = mark.y + (myRim.y - mark.y) * 0.12;
     const tight = mark === carrier ? 16 : 34;
@@ -914,6 +1095,8 @@ export class Match {
     const s = this.dir(team);
     if (attack) {
       const r = this.rim(team);
+      const pc = this.playSpot(p);
+      if (pc) return pc;
       const spots = [[-150, -72], [-150, 78], [-235, 0], [-70, -56], [-70, 60], [-200, -90]];
       if (p.think <= 0) { p.think = 1.4 + Math.random() * 1.6; p.spot = (p.spot + 1 + Math.floor(Math.random() * 2)) % spots.length; }
       const sp = spots[(p.spot + p.idx * 2) % spots.length];
@@ -930,6 +1113,13 @@ export class Match {
 
   aiCarrier(p: Player): { x: number; y: number } | null {
     const r = this.rim(p.team), s = this.dir(p.team);
+    // a 4-point circle on our end: go and shoot from it now and then
+    const fc = this.four;
+    if (fc && fc.team === p.team && (p.idx + Math.floor(this.time / 6)) % 2 === 0) {
+      const inC = Math.hypot((p.x - fc.x) / 24, (p.y - fc.y) / 11) <= 0.8;
+      if (inC && p.think <= 0) { p.think = 0.35; if (Math.random() < 0.7) { this.doShoot(p); return null; } }
+      if (!inC) return fc;
+    }
     const dx = Math.abs(p.x - r.x), dy = Math.abs(p.y - r.y);
     const d = Math.hypot((p.x - r.x) / 195, (p.y - r.y) / 122);
     const open = this.nearestOpp(p);
@@ -1110,6 +1300,7 @@ export class Match {
       b.state = 'through'; b.shot = null;
       b.x = to.x; b.y = to.y; b.z = to.z - 4; b.vx = 0; b.vy = 0; b.vz = -60;
       this.score[shooter.team] += sh.pts;
+      this.scored(shooter, sh);
       shooter.st.pts += sh.pts; if (sh.kind === 'dunk') shooter.st.dnk++; if (sh.pts === 3 && sh.kind === 'jump') shooter.st.thr++;
       this.gain(shooter, 10);
       // assist: the pass that set this up
@@ -1148,7 +1339,7 @@ export class Match {
       else if (sh.kind === 'special') { sfx('dunk'); sfx('swish'); this.pop('SUPER SHOT!', sh.shooter.def.colour); this.shake = 7; this.sparkle(to.x, to.y, to.z, '#ffffff', 22); this.flash = 0.7; }
       else { sfx('swish'); this.pop(sh.pts === 3 ? (Math.random() < 0.5 ? 'FROM DOWNTOWN!' : 'THREE!') : (Math.random() < 0.5 ? 'NOTHING BUT NET!' : 'SWISH!'), sh.pts === 3 ? '#ff98b4' : '#ffd23a'); this.sparkle(to.x, to.y, to.z - 8, '#ffffff', 8); this.rimShake[side] = 0.15; }
       sfx('cheer');
-      if (this.overtime || (this.clock <= 0)) {
+      if (this.overtime || (this.clock <= 0) || (this.s.target && this.score[shooter.team] >= this.s.target)) {
         this.phase = 'dead'; this.phaseT = 0; this.deadNext = () => this.finish(); return;
       }
       this.phase = 'dead'; this.phaseT = 0;

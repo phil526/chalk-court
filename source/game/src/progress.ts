@@ -25,6 +25,14 @@ export const STICKERS: Sticker[] = [
   { id: 'comeback', name: 'COMEBACK KID', desc: 'Win after being 8 points down', icon: 'arrow', colour: '#3cc35a' },
   { id: 'potm', name: 'ALL-ROUNDER', desc: 'Player of the match with 4 different players', icon: 'medal', colour: '#ffd23a' },
   { id: 'buzzer', name: 'BUZZER BEATER', desc: 'Score with under 2 seconds left', icon: 'clock', colour: '#ff8a7a' },
+  { id: 'frenzy', name: 'CHALK FRENZY', desc: 'Fill the hype meter', icon: 'fire', colour: '#ff98b4' },
+  { id: 'four', name: 'FOUR!', desc: 'Score from a 4-point circle', icon: 'target', colour: '#ff7a20' },
+  { id: 'play', name: 'PLAYMAKER', desc: 'Call a play', icon: 'arrow', colour: '#5cc0ff' },
+  { id: 'crowd', name: 'CROWD PLEASER', desc: 'Clear 3 crowd challenges in a match', icon: 'star', colour: '#9cf08a' },
+  { id: 'daily', name: 'DAILY DOER', desc: 'Win a daily challenge', icon: 'clock', colour: '#ffd23a' },
+  { id: 'king', name: 'KING OF THE COURT', desc: 'Beat all 5 teams in a row', icon: 'cup', colour: '#9a5ce8' },
+  { id: 'shop', name: 'SHOPPER', desc: 'Buy something in the shop', icon: 'coin', colour: '#ffd23a' },
+  { id: 'max', name: 'MAXED OUT', desc: 'Get a player to level 5', icon: 'medal', colour: '#ff7a20' },
 ];
 
 export interface Records { mostPts: number; mostPtsBy: string; biggestWin: number; bestStreak: number; mostSteals: number; mostDunks: number }
@@ -34,6 +42,8 @@ export interface Progress {
   stagesWon: number[]; potm: string[]; cupWins: [number, number];
   mini: { three: number; dunk: number; around: number };
   cup: CupRun | null; seen: string[];
+  coins: number; owned: string[]; equip: { trail: string; celeb: string };
+  xp: Record<string, number>; daily: { last: string; won: string; streak: number }; kotc: { best: number; run: number; rung: number; lap: number };
 }
 const KEY = 'chalkcourt.progress';
 function fresh(): Progress {
@@ -41,6 +51,7 @@ function fresh(): Progress {
     stickers: [], wins: 0, games: 0, streak: 0,
     records: { mostPts: 0, mostPtsBy: '', biggestWin: 0, bestStreak: 0, mostSteals: 0, mostDunks: 0 },
     stagesWon: [], potm: [], cupWins: [0, 0], mini: { three: 0, dunk: 0, around: 0 }, cup: null, seen: [],
+    coins: 0, owned: [], equip: { trail: '', celeb: '' }, xp: {}, daily: { last: '', won: '', streak: 0 }, kotc: { best: 0, run: 0, rung: 0, lap: 0 },
   };
 }
 export const prog: Progress = fresh();
@@ -49,25 +60,30 @@ try {
   Object.assign(prog, saved);
   prog.records = { ...fresh().records, ...(saved.records || {}) };
   prog.mini = { ...fresh().mini, ...(saved.mini || {}) };
+  prog.equip = { ...fresh().equip, ...(saved.equip || {}) };
+  prog.daily = { ...fresh().daily, ...(saved.daily || {}) };
+  prog.kotc = { ...fresh().kotc, ...(saved.kotc || {}) };
 } catch { }
 export function saveProg() { try { localStorage.setItem(KEY, JSON.stringify(prog)); } catch { } }
 
 // new stickers earned since the last call (shown on the results screen)
-export const fresh_ = { stickers: [] as string[], unlocks: [] as string[] };
+export const fresh_ = { stickers: [] as string[], unlocks: [] as string[], coins: 0, levels: [] as string[] };
+export const owns = (id: string) => prog.owned.includes(id);
+export function addCoins(n: number) { n = Math.round(n); if (n <= 0) return; prog.coins += n; fresh_.coins += n; saveProg(); }
 export function award(id: string) {
   if (prog.stickers.includes(id)) return;
-  prog.stickers.push(id); fresh_.stickers.push(id); saveProg();
+  prog.stickers.push(id); fresh_.stickers.push(id); prog.coins += 25; fresh_.coins += 25; saveProg();
   checkUnlocks();
 }
 
 export interface Unlock { id: string; name: string; how: string; has: () => boolean }
 export const UNLOCKS: Unlock[] = [
-  { id: 'away', name: 'AWAY KITS', how: 'Win 3 matches', has: () => prog.wins >= 3 },
-  { id: 'champ', name: 'CHAMPION KITS', how: 'Win the Chalk Cup', has: () => prog.cupWins[0] + prog.cupWins[1] > 0 },
+  { id: 'away', name: 'AWAY KITS', how: 'Win 3 matches', has: () => prog.wins >= 3 || owns('kit-away') },
+  { id: 'champ', name: 'CHAMPION KITS', how: 'Win the Chalk Cup', has: () => prog.cupWins[0] + prog.cupWins[1] > 0 || owns('kit-champ') },
   { id: 'ziggy', name: 'ZIGGY (CHALK GANG)', how: 'Win the Cup with Burrow Bunch', has: () => prog.cupWins[0] > 0 },
   { id: 'fen', name: 'FEN (BURROW BUNCH)', how: 'Win the Cup with Chalk Gang', has: () => prog.cupWins[1] > 0 },
-  { id: 'gold', name: 'GOLD BALL', how: 'Collect 8 stickers', has: () => prog.stickers.length >= 8 },
-  { id: 'rainbow', name: 'RAINBOW BALL', how: 'Collect 16 stickers', has: () => prog.stickers.length >= 16 },
+  { id: 'gold', name: 'GOLD BALL', how: 'Collect 8 stickers', has: () => prog.stickers.length >= 8 || owns('ball-gold') },
+  { id: 'rainbow', name: 'RAINBOW BALL', how: 'Collect 16 stickers', has: () => prog.stickers.length >= 16 || owns('ball-rainbow') },
 ];
 export const unlocked = (id: string) => !!UNLOCKS.find(u => u.id === id)?.has() || /[?&]unlockall/.test(location.search);
 export function checkUnlocks() {
