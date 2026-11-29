@@ -3,6 +3,7 @@ let ctx: AudioContext | null = null;
 let master: GainNode, sfxBus: GainNode, musBus: GainNode;
 export const settings = { music: true, sound: true };
 
+export const audioReady = () => !!ctx && ctx.state === 'running';
 export function unlock() {
   if (!ctx) {
     const AC = (window as any).AudioContext || (window as any).webkitAudioContext;

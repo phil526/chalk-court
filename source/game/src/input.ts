@@ -1,20 +1,33 @@
 // Keyboard, gamepads and touch merged into one or two virtual pads.
-export interface Pad { x: number; y: number; a: boolean; b: boolean; c: boolean; t: boolean; start: boolean; back: boolean; up: boolean; down: boolean; left: boolean; right: boolean }
+export interface Pad { x: number; y: number; a: boolean; b: boolean; c: boolean; t: boolean; start: boolean; back: boolean; pause: boolean; up: boolean; down: boolean; left: boolean; right: boolean }
 const keys = new Set<string>();
 const touch = { x: 0, y: 0, a: false, b: false, c: false, t: false, start: false };
 export let usingTouch = false;
+/** which kind of control was used last: drives the on-screen button names */
+export let lastSrc: 'kb' | 'pad' | 'touch' = 'kb';
+/** Edge on Xbox (or ?xbox to try it on a PC) */
+export const isXbox = /Xbox/i.test(navigator.userAgent) || /[?&]xbox/.test(location.search);
+let virtualBack = false;
+export let padsLost = 0;
+addEventListener('gamepaddisconnected', () => { padsLost++; });
+// On Xbox the B button can also make Edge go back a page. Keep a spare history entry
+// so that 'back' stays inside the game and acts as the game's own Back button.
+if (isXbox && history.pushState) {
+  try { history.pushState({ cc: 1 }, '', location.href); } catch { }
+  addEventListener('popstate', () => { try { history.pushState({ cc: 1 }, '', location.href); } catch { } virtualBack = true; });
+}
 let twoP = false;
 export function setTwoPlayer(on: boolean) { twoP = on; }
 let prev: Pad[] = [blank(), blank()];
 let cur: Pad[] = [blank(), blank()];
-function blank(): Pad { return { x: 0, y: 0, a: false, b: false, c: false, t: false, start: false, back: false, up: false, down: false, left: false, right: false }; }
+function blank(): Pad { return { x: 0, y: 0, a: false, b: false, c: false, t: false, start: false, back: false, pause: false, up: false, down: false, left: false, right: false }; }
 
 const GAME_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'Escape', 'Backspace', 'Slash', 'Quote'];
-addEventListener('keydown', e => { keys.add(e.code); if (GAME_KEYS.includes(e.code)) e.preventDefault(); });
+addEventListener('keydown', e => { keys.add(e.code); if (!e.code.startsWith('Gamepad')) lastSrc = 'kb'; if (GAME_KEYS.includes(e.code)) e.preventDefault(); });
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 
-type Src = { x: number; y: number; a: boolean; b: boolean; c: boolean; t: boolean; start: boolean; back: boolean };
+type Src = { x: number; y: number; a: boolean; b: boolean; c: boolean; t: boolean; start: boolean; back: boolean; pause?: boolean };
 const k = (...c: string[]) => c.some(x => keys.has(x));
 // keyboard layouts: all = one player; left/right = two players sharing a keyboard
 function kb(which: 'all' | 'left' | 'right'): Src {
@@ -38,14 +51,14 @@ function gpad(gp: Gamepad): Src {
   const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
   if (Math.hypot(ax, ay) > 0.3) { x = ax; y = ay; }
   if (bt(12)) y = -1; if (bt(13)) y = 1; if (bt(14)) x = -1; if (bt(15)) x = 1;
-  return { x, y, b: bt(0), a: bt(2), c: bt(1) || bt(3), t: bt(4) || bt(5) || bt(6) || bt(7), start: bt(9), back: bt(1) || bt(8) };
+  return { x, y, b: bt(0), a: bt(2), c: bt(1) || bt(3), t: bt(4) || bt(5) || bt(6) || bt(7), start: bt(9), back: bt(1) || bt(8), pause: bt(8) };
 }
 function merge(srcs: Src[]): Pad {
   const p = blank();
   let x = 0, y = 0;
   for (const s of srcs) {
     if (Math.hypot(s.x, s.y) > 0.2) { x = s.x; y = s.y; }
-    p.a ||= s.a; p.b ||= s.b; p.c ||= s.c; p.t ||= s.t; p.start ||= s.start; p.back ||= s.back;
+    p.a ||= s.a; p.b ||= s.b; p.c ||= s.c; p.t ||= s.t; p.start ||= s.start; p.back ||= s.back; p.pause ||= s.pause ?? s.back;
   }
   const m = Math.hypot(x, y);
   if (m > 1) { x /= m; y /= m; }
@@ -63,6 +76,8 @@ export function poll(): Pad[] {
   else if (gps.length === 1) { a = [kb('all'), ...tch]; b = [gpad(gps[0])]; }
   else { a = [kb('left'), ...tch]; b = [kb('right')]; }
   cur = [merge(a), merge(b)];
+  if (virtualBack) { cur[0].back = cur[0].pause = true; virtualBack = false; }
+  if (gps.some(gp => gp.buttons.some(bt => bt.pressed) || gp.axes.some(v => Math.abs(v) > 0.5))) lastSrc = 'pad';
   return cur;
 }
 /** pressed on any pad (menus) */
@@ -81,7 +96,7 @@ export function setupTouch(root: HTMLElement, onAny: () => void) {
   const stick = ui.querySelector('.stick') as HTMLElement;
   const knob = ui.querySelector('.knob') as HTMLElement;
   let stickId: number | null = null, sx = 0, sy = 0;
-  const show = () => { if (!usingTouch) { usingTouch = true; ui.hidden = false; } onAny(); };
+  const show = () => { lastSrc = 'touch'; if (!usingTouch) { usingTouch = true; ui.hidden = false; } onAny(); };
   addEventListener('touchstart', show, { passive: true });
   stick.addEventListener('pointerdown', e => {
     show(); stickId = e.pointerId; stick.setPointerCapture(e.pointerId);

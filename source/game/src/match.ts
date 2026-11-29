@@ -66,7 +66,7 @@ export interface Decal { kind: 'skid' | 'foot' | 'scuff'; x: number; y: number; 
 
 export type Press = { a: boolean; b: boolean; c: boolean };
 const NOPRESS: Press = { a: false, b: false, c: false };
-const NOPAD: Pad = { x: 0, y: 0, a: false, b: false, c: false, t: false, start: false, back: false, up: false, down: false, left: false, right: false };
+const NOPAD: Pad = { x: 0, y: 0, a: false, b: false, c: false, t: false, start: false, back: false, pause: false, up: false, down: false, left: false, right: false };
 const DIFF = [ // AI strength: easy, normal, hard
   { shot: 0.72, steal: 0.3, block: 0.2, react: 0.45, help: 1.45, shove: 0.06, myStealK: 1.25, contest: 0.85 },
   { shot: 0.88, steal: 0.5, block: 0.38, react: 0.32, help: 1.32, shove: 0.15, myStealK: 1.12, contest: 0.78 },
