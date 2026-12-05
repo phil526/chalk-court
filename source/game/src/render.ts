@@ -3,6 +3,7 @@ import type { Frame } from './extras';
 import { IMG, FLIP, SHEETS, TEAMS, CHARS, BALLS } from './assets';
 import { STAR_INFO } from './match';
 import type { Match, Player, Star } from './match';
+declare const PFX: { drawCtx(g: CanvasRenderingContext2D, w: number, h: number, cx: number, cy: number, s?: number): void; clear(): void };
 
 export const VW = 512, VH = 288;
 export const FONT = '"Press Start 2P", ui-monospace, monospace';
@@ -47,6 +48,7 @@ const amb: Amb = { m: null, lastT: 0, decal: null, clouds: [], leaves: [], gulls
 let buf: HTMLCanvasElement | null = null;
 
 function resetAmb(m: Match) {
+  PFX.clear();
   const st = m.st, R = Math.random;
   amb.m = m; amb.lastT = m.time;
   amb.decal = document.createElement('canvas'); amb.decal.width = st.w; amb.decal.height = st.h;
@@ -260,6 +262,7 @@ function drawWorld(g: CanvasRenderingContext2D, m: Match, cx: number, cy: number
   drawNet(g, rx1 + 8, rimY + 38.5 + sk(1) + bend(1), m.net[1]);
   drawNet(g, rx0 + 56, rimY + 38.5 + sk(0) + bend(0), m.net[0]);
   if (b.state === 'shot' && b.z > 80) drawBall(g, m, cx, cy);
+  PFX.drawCtx(g, VW, VH, cx, cy, 1); // pixelfx effects
   drawBursts(g, m, cx, cy);
   drawMeter(g, m, cx, cy);
   drawLook(g, m);
