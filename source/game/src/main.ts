@@ -1,6 +1,6 @@
 import { loadAssets, IMG, CHARS, STAGES, TEAMS, SHEETS, KITS, charById, sheetFor, BALLS, BALL_SKINS } from './assets';
 import { poll, pressed, pressedP, setupTouch, setTouchLabels, usingTouch, setTwoPlayer, controlsHint, Pad, lastSrc, isXbox, padsLost, touchTick, takeTouchTap, setTouchEdit, touchLayout, saveTouchLayout, resetTouchLayout } from './input';
-import { unlock, sfx, music, settings as audioSettings, audioReady } from './audio';
+import { unlock, sfx, music, track, crowd, audioDebug, settings as audioSettings, audioReady } from './audio';
 import { Match, Settings, Mode, Player, Press } from './match';
 import { VW, VH, text, drawSprite, drawMatch, INK } from './render';
 import { prog, saveProg, award, checkUnlocks, unlocked, fresh_, STICKERS, UNLOCKS, CUP, owns, addCoins } from './progress';
@@ -29,7 +29,7 @@ const MINIS: { mode: Mode; name: string; blurb: string; key: 'three' | 'dunk' | 
   { mode: 'dunk', name: 'DUNK CONTEST', blurb: '3 dunks, 3 judges. Hold turbo for a flying dunk; push up, down or neither to change the style.', key: 'dunk' },
   { mode: 'around', name: 'AROUND THE CHALK', blurb: 'Score from all 7 chalk spots in order before the clock runs out.', key: 'around' },
 ];
-(window as any).__cc = { get match() { return match; }, get screen() { return screen; }, prog, set };
+(window as any).__cc = { get match() { return match; }, get screen() { return screen; }, prog, set, audio: audioDebug };
 
 // SCREEN SIZE shrinks the picture so nothing is cut off on TVs that crop the edges
 const SCREEN_SIZES = [1, 0.95, 0.9];
@@ -384,6 +384,10 @@ function tick(dt: number) {
   }
   if (screen !== 'match' && screen !== 'touchedit') setTouchLabels('', 'OK', '', false, false);
   touchTick();
+  // which music: Frenzy while your team is on fire, the match track in play, a results tune, else the menu groove
+  const inGame = !!match && ['match', 'pause', 'half', 'replay', 'highlights'].includes(screen);
+  track(screen === 'results' ? 'results' : inGame ? (match!.ctlTeam.some(tm => match!.frenzy[tm] > 0) ? 'frenzy' : 'match') : 'menu');
+  crowd(!!match && match.mode === 'match' && (screen === 'match' || screen === 'half' || screen === 'results'));
 }
 function hitRows(p: { x: number; y: number }, ys: number[]): number | null {
   for (let i = 0; i < ys.length; i++) if (Math.abs(p.y - ys[i]) < 12 && Math.abs(p.x - VW / 2) < 110) return i;
@@ -544,6 +548,7 @@ function giveXp(ids: string[], amount: (id: string) => number) {
     const after = levelOf(prog.xp[id]);
     if (after > before) {
       fresh_.levels.push(`${charById(id).name.toUpperCase()} REACHED LEVEL ${after}!`);
+      if (fresh_.levels.length === 1) setTimeout(() => sfx('levelup'), 1200);
       if (after >= 5) award('max');
     }
   }
@@ -1045,7 +1050,7 @@ function shopPick(i: number) {
   if (!have) {
     if (prog.coins < it.price) { sfx('rim'); shopMsg = `YOU NEED ${it.price - prog.coins} MORE COINS`; shopMsgT = 2; return; }
     prog.coins -= it.price; prog.owned.push(it.id); award('shop'); saveProg(); checkUnlocks(); fresh_.unlocks.length = 0; fresh_.stickers.length = 0; fresh_.coins = 0;
-    sfx('ok'); shopMsg = `BOUGHT ${it.name}!`; shopMsgT = 2;
+    sfx('buy'); shopMsg = `BOUGHT ${it.name}!`; shopMsgT = 2;
   }
   // equip what you own
   if (it.kind === 'trail') { prog.equip.trail = prog.equip.trail === it.id && have ? '' : it.id; saveProg(); }

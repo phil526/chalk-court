@@ -1,4 +1,7 @@
-// Small synth: sound effects and a looping chiptune, no files needed.
+// Sound: recorded effects and music (Higgsfield, 5 Dec 2026, see recs.ts and tools/audio.py), the PALAX
+// menu tick and chime, and the old synth beeps as a fallback until the recordings are decoded.
+import { RECS, LOOPS } from './recs';
+import { CHIME_LEVEL, CHIME_RATE, menuChime, menuTick } from './chimes';
 let ctx: AudioContext | null = null;
 let master: GainNode, sfxBus: GainNode, musBus: GainNode;
 export const settings = { music: true, sound: true };
@@ -12,6 +15,7 @@ export function unlock() {
     master = ctx.createGain(); master.gain.value = 0.5; master.connect(ctx.destination);
     sfxBus = ctx.createGain(); sfxBus.connect(master);
     musBus = ctx.createGain(); musBus.gain.value = 0.32; musBus.connect(master);
+    loadRecs(ctx);
   }
   if (ctx.state === 'suspended') ctx.resume();
 }
@@ -39,8 +43,50 @@ function noise(dur: number, vol: number, freq: number, t0 = 0, q = 1) {
   s.connect(f); f.connect(g); g.connect(sfxBus); s.start(t); s.stop(t + dur + 0.02);
 }
 
+// game sound name -> recording, volume, random pitch spread
+const MAP: Record<string, [string, number, number]> = {
+  bounce: ['bounce', 0.55, 0.06], pass: ['pass', 0.55, 0.05], catch: ['catch', 0.6, 0.06], shoot: ['pass', 0.32, 0.04],
+  swish: ['swish', 0.9, 0.03], rim: ['rim', 0.75, 0.05], dunk: ['dunk', 1, 0.03], steal: ['steal', 0.8, 0.04],
+  swipe: ['pass', 0.3, 0.1], block: ['block', 0.9, 0.04], fall: ['fall', 0.7, 0.05], jump: ['squeak', 0.45, 0.08],
+  whistle: ['whistle', 0.55, 0], buzzer: ['buzzer', 0.6, 0], special: ['special', 0.75, 0], ready: ['sparkle', 0.55, 0.03],
+  cheer: ['cheer', 0.7, 0.05], ooh: ['ooh', 0.55, 0.04], horn: ['horn', 0.6, 0], coin: ['coin', 0.6, 0.02],
+  buy: ['buy', 0.7, 0], sparkle: ['sparkle', 0.6, 0.04], shove: ['shove', 0.75, 0.06], chalk: ['chalk', 0.6, 0.06],
+  splash: ['splash', 0.8, 0.06], levelup: ['levelup', 0.7, 0],
+};
+const BUF: Record<string, AudioBuffer> = {};
+let chimeBufs: { tick: AudioBuffer; chime: AudioBuffer } | null = null;
+async function loadRecs(c: AudioContext) {
+  try {
+    const mk = (x: Float32Array) => { const b = c.createBuffer(1, x.length, CHIME_RATE); b.getChannelData(0).set(x); return b; };
+    chimeBufs = { tick: mk(menuTick()), chime: mk(menuChime()) };
+  } catch (e) { console.warn('menu chime not built', e); }
+  // short effects first, the long music last, so the game makes its noises as soon as possible
+  const names = Object.keys(RECS).sort((a, b) => RECS[a].length - RECS[b].length);
+  for (const n of names) {
+    try {
+      const bin = atob(RECS[n]); const u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      // Safari wants the callback form
+      BUF[n] = await new Promise<AudioBuffer>((ok, bad) => c.decodeAudioData(u.buffer, ok, bad));
+      if (n === wantTrack) startTrack();
+      if (n === 'crowd' && crowdOn) crowd(true);
+    } catch (e) { console.warn('could not decode', n, e); }
+  }
+}
+function play(buf: AudioBuffer, vol: number, rate = 1, bus?: GainNode) {
+  const s = ctx!.createBufferSource(); s.buffer = buf; s.playbackRate.value = rate;
+  const g = ctx!.createGain(); g.gain.value = vol; s.connect(g); g.connect(bus || sfxBus); s.start();
+}
+const lastAt: Record<string, number> = {};
 export function sfx(name: string) {
   if (!ctx || !settings.sound) return;
+  if ((name === 'menu' || name === 'ok') && chimeBufs) { play(chimeBufs[name === 'menu' ? 'tick' : 'chime'], name === 'menu' ? CHIME_LEVEL.tick * 2.2 : CHIME_LEVEL.chime * 2.2); return; }
+  const m = MAP[name];
+  if (m && BUF[m[0]]) {
+    // the same sound twice within 40 ms just gets louder, so skip the copy
+    const now = ctx.currentTime; if (now - (lastAt[name] || -1) < 0.04) return; lastAt[name] = now;
+    play(BUF[m[0]], m[1], 1 + (Math.random() * 2 - 1) * m[2]); return;
+  }
   switch (name) {
     case 'bounce': tone(140, 0.08, 'sine', 0.5, 0, 0.5); break;
     case 'pass': noise(0.08, 0.25, 1800, 0, 2); tone(520, 0.05, 'square', 0.06); break;
@@ -71,15 +117,60 @@ const LEAD = [72, 0, 76, 79, 0, 77, 76, 0, 74, 0, 72, 74, 76, 0, 0, 0,
               72, 0, 76, 79, 0, 81, 79, 0, 77, 76, 74, 0, 72, 0, 0, 0];
 let musicOn = false, step = 0, nextT = 0, timer: any = null;
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+// --- recorded music: one looping track at a time, cross-faded; the chiptune below until it is decoded
+let wantTrack = 'mus_menu', playing: { name: string; src: AudioBufferSourceNode; g: GainNode; t0: number } | null = null;
+const resumeAt: Record<string, number> = {};
+let musicWanted = false;
+function stopTrack(fade = 0.5) {
+  if (!playing || !ctx) return;
+  const p = playing; playing = null;
+  const len = LOOPS[p.name] || p.src.buffer!.duration;
+  resumeAt[p.name] = ((ctx.currentTime - p.t0) % len + len) % len;
+  p.g.gain.setTargetAtTime(0, ctx.currentTime, fade / 4); p.src.stop(ctx.currentTime + fade);
+}
+function startTrack() {
+  if (!ctx || !musicWanted || !settings.music) return;
+  const buf = BUF[wantTrack]; if (!buf) return;
+  if (playing?.name === wantTrack) return;
+  stopTrack();
+  synthStop();
+  const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+  const g = ctx.createGain(); g.gain.setValueAtTime(0, ctx.currentTime); g.gain.setTargetAtTime(1, ctx.currentTime, 0.08);
+  src.connect(g); g.connect(musBus);
+  // the menu and the match carry on where they left off; Frenzy and results start from their top
+  const off = wantTrack === 'mus_menu' || wantTrack === 'mus_match' ? resumeAt[wantTrack] || 0 : 0;
+  src.start(ctx.currentTime, off);
+  playing = { name: wantTrack, src, g, t0: ctx.currentTime - off };
+}
+/** Pick the track: 'menu', 'match', 'frenzy' or 'results'. */
+export function track(name: string) {
+  const n = 'mus_' + name; if (n === wantTrack) return;
+  wantTrack = n; if (musicWanted) { if (BUF[n]) startTrack(); }
+}
 export function music(on: boolean) {
   if (!ctx) return;
-  if (on && settings.music && !musicOn) {
-    musicOn = true; step = 0; nextT = ctx.currentTime + 0.1;
-    timer = setInterval(schedule, 50);
-  } else if ((!on || !settings.music) && musicOn) {
-    musicOn = false; clearInterval(timer);
-  }
+  musicWanted = on && settings.music;
+  if (!musicWanted) { stopTrack(0.25); synthStop(); return; }
+  if (BUF[wantTrack]) { startTrack(); return; }
+  synthStart();
 }
+// the street crowd murmur under a match
+let crowdOn = false, crowdNode: { src: AudioBufferSourceNode; g: GainNode } | null = null;
+export function crowd(on: boolean) {
+  crowdOn = on;
+  if (!ctx) return;
+  if (on && !crowdNode && BUF.crowd && settings.sound) {
+    const src = ctx.createBufferSource(); src.buffer = BUF.crowd; src.loop = true;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, ctx.currentTime); g.gain.setTargetAtTime(0.55, ctx.currentTime, 0.3);
+    src.connect(g); g.connect(sfxBus); src.start(); crowdNode = { src, g };
+  } else if (!on && crowdNode) { const c = crowdNode; crowdNode = null; c.g.gain.setTargetAtTime(0, ctx.currentTime, 0.15); c.src.stop(ctx.currentTime + 0.8); }
+}
+function synthStart() {
+  if (!ctx || musicOn) return;
+  musicOn = true; step = 0; nextT = ctx.currentTime + 0.1;
+  timer = setInterval(schedule, 50);
+}
+function synthStop() { if (musicOn) { musicOn = false; clearInterval(timer); } }
 function schedule() {
   if (!ctx) return;
   const sp = 60 / BPM / 2;
@@ -95,3 +186,5 @@ function schedule() {
     nextT += sp; step++;
   }
 }
+/** for tests: what is decoded and playing */
+export const audioDebug = () => ({ decoded: Object.keys(BUF).length, of: Object.keys(RECS).length, track: playing?.name || (musicOn ? 'synth' : ''), want: wantTrack, crowd: !!crowdNode, state: ctx?.state || 'none', chimes: !!chimeBufs });

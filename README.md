@@ -19,6 +19,9 @@ Open the link in Microsoft Edge on the Xbox and play with the controller: A shoo
 - **Levels:** each player earns XP and up to 5 stars (a little faster and a better shot per star); at level 5 their super is gold and worth 4.
 - **Replays:** big plays get an instant replay (any button skips; Options › REPLAYS turns them off), and HIGHLIGHTS on the results screen shows the top 3.
 
+## Sound
+Music and effects were made with Higgsfield on 5 Dec 2026 (ElevenLabs Music for the 4 tracks: menu, match, Chalk Frenzy, results; Mirelo for the effects). The raw takes are in `source/game/assets/audio/raw/`; `python3 source/game/tools/audio.py` cuts, levels and loops them (music loops are whole bars at the tempo asked for) and writes `src/recs.ts`, which the game decodes when sound starts. Until then, and if a file fails, the old synth beeps play. Menus use the PALAX tick and three-bell chime (`src/chimes.ts`). `sound-test.js` checks the tracks switch and the crowd comes and goes.
+
 ## What's here
 - `index.html`, `icon-*.png`, `manifest.webmanifest`, `sw.js`: the playable game served by GitHub Pages (built output, one self-contained HTML file).
 - `source/game`: TypeScript source (`src/`), drawn assets (`assets/`), `build.mjs`, HTML template, `bot-test.js` balance test, `xbox-test.js`, `touch-test.js` and `loop-test.js` (shop, daily, King of the Court, replays) browser checks.

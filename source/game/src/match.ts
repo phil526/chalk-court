@@ -262,7 +262,7 @@ export class Match {
       for (let tries = 0; tries < 20; tries++) {
         const x = this.x0 + (this.x1 - this.x0) * (0.22 + Math.random() * 0.56), y = this.y0 + 24 + Math.random() * (this.y1 - this.y0 - 40);
         if (this.st.hazards.some(h => ((x - h.x) / (h.rx + 14)) ** 2 + ((y - h.y) / (h.ry + 10)) ** 2 < 1)) continue;
-        this.stars.push({ x, y, kind: kinds[Math.floor(Math.random() * 4)], t: 0 }); sfx('menu');
+        this.stars.push({ x, y, kind: kinds[Math.floor(Math.random() * 4)], t: 0 }); sfx('chalk');
         break;
       }
     }
@@ -277,7 +277,7 @@ export class Match {
   }
   collect(p: Player, st: Star) {
     const info = STAR_INFO[st.kind];
-    sfx('ready'); this.sparkle(st.x, st.y, 10, info.colour, 12);
+    sfx('sparkle'); this.sparkle(st.x, st.y, 10, info.colour, 12);
     this.pop(info.name + '!', info.colour, false);
     if (this.hum(p)) { this.starsGot[p.team]++; if (this.starsGot[p.team] >= 3) this.flags.add('stars'); }
     if (st.kind === 'super') this.gain(p, 50);
@@ -295,7 +295,7 @@ export class Match {
       if (this.hype[t] >= 100) {
         this.frenzy[t] = 10; this.hype[t] = 0;
         this.banner = { text: 'CHALK FRENZY!', sub: `${this.teamName(t)}: faster, steadier, endless turbo`, t: 0, colour: '#ff98b4' };
-        this.flash = 0.6; this.cheer = 3; sfx('ready'); sfx('cheer');
+        this.flash = 0.6; this.cheer = 3; sfx('horn'); sfx('cheer');
         if (this.hum(p)) this.flags.add('frenzy');
       }
     }
@@ -304,9 +304,8 @@ export class Match {
       this.chalDone++;
       for (const q of this.teamOf(t)) this.gain(q, 35);
       this.hype[t] = Math.min(99, this.hype[t] + 15);
-      this.coins += 10;
+      this.coins += 10; sfx('coin');
       this.pop('CHALLENGE DONE! +SUPER', '#9cf08a');
-      sfx('ready');
       this.chal = null; this.chalT = 14 + Math.random() * 10;
     }
     void extra;
@@ -355,7 +354,7 @@ export class Match {
         if (this.chal.t <= 0) { this.pop('CHALLENGE MISSED', '#8a7c98', false); this.chal = null; this.chalT = 16 + Math.random() * 10; }
       } else if ((this.chalT -= dt) <= 0 && this.clock > 12) {
         const c = CHALLENGES[Math.floor(Math.random() * CHALLENGES.length)];
-        this.chal = { c, t: c.time, team: this.ctlTeam[0] }; sfx('menu');
+        this.chal = { c, t: c.time, team: this.ctlTeam[0] }; sfx('ooh');
       }
     }
     // 4-point chalk circle
@@ -365,7 +364,7 @@ export class Match {
       const team = Math.random() < 0.5 ? 0 : 1, r = this.rim(team), a = (Math.random() - 0.5) * 1.6;
       const c = this.clampPt({ x: r.x - this.dir(team) * Math.cos(a) * 195 * 1.18, y: r.y + Math.sin(a) * 122 * 1.05 });
       this.four = { x: c.x, y: c.y, t: 14, team };
-      this.pop(`4-POINT CIRCLE: ${team === this.ctlTeam[0] ? 'YOURS' : 'THEIRS'}!`, '#ff7a20', false); sfx('ready');
+      this.pop(`4-POINT CIRCLE: ${team === this.ctlTeam[0] ? 'YOURS' : 'THEIRS'}!`, '#ff7a20', false); sfx('chalk');
     }
     // play calls run out; the computer calls plays now and then
     for (const t of [0, 1]) {
@@ -885,7 +884,7 @@ export class Match {
     let ch = me ? (this.isCtl(o) ? 0.55 : 0.8) : this.isCtl(o) ? this.d.shove + 0.25 : 0.5;
     if (o.act?.kind === 'dunk') ch *= 0.3;
     if (Math.random() < ch) {
-      sfx('block'); this.pop('SHOVED!', '#ff7a20', false); this.shake = Math.max(this.shake, 3);
+      sfx('shove'); this.pop('SHOVED!', '#ff7a20', false); this.shake = Math.max(this.shake, 3);
       this.burst(o.x, o.y, 40, 'THUD!', '#ff7a20');
       const had = this.ball.holder === o;
       o.vx = p.facing * 160;
@@ -911,7 +910,7 @@ export class Match {
     else ch *= this.d.help;
     if (p.act) p.act.data.tried = true;
     if (Math.random() < ch) {
-      sfx('block'); this.pop('BLOCKED!', '#7ab4ff'); this.shake = 4; this.cheer = 1.2; p.st.blk++; this.note('block', p);
+      sfx('block'); sfx('ooh'); this.pop('BLOCKED!', '#7ab4ff'); this.shake = 4; this.cheer = 1.2; p.st.blk++; this.note('block', p);
       this.burst(target.x + target.facing * 8, target.y, Math.max(40, p.z + 50), 'REJECTED!', '#7ab4ff');
       if (target.act) { target.act = null; target.z = 0; }
       b.holder = null; b.shot = null; b.state = 'loose';
@@ -1159,7 +1158,7 @@ export class Match {
       let hz: Hazard | null = null;
       for (const h of this.st.hazards) if (((p.x - h.x) / h.rx) ** 2 + ((p.y - h.y) / h.ry) ** 2 < 1) hz = h;
       if (hz && hz !== p.inHaz && hz.kind === 'puddle') {
-        this.splash(p.x, p.y);
+        this.splash(p.x, p.y); sfx('splash');
         if (!p.act && p.turboOn && Math.random() < 0.6) { this.pop('SPLASH!', '#b4e4ff', false); this.fall(p); if (this.isCtl(p)) this.flags.add('splash'); }
       }
       const spd = Math.hypot(p.vx, p.vy);
