@@ -1,6 +1,8 @@
 // The match simulation: players, ball, rules, AI. No drawing here.
 import { CHARS, CharDef, SHEETS, AnimName, StageMeta, Hazard, charById, sheetFor } from './assets';
 import { sfx } from './audio';
+import './pfx.js'; // pixelfx effects (MIT, github.com/patch-gg/pixelfx): sets window.PFX
+declare const PFX: { add(id: string, x: number, y: number, o?: object): unknown; step(dt: number): void; drawCtx(g: CanvasRenderingContext2D, w: number, h: number, cx: number, cy: number, s?: number): void; clear(): void };
 import type { Pad } from './input';
 
 export const GRAV = 620;
@@ -189,6 +191,7 @@ export class Match {
   step(dt: number, pads: Pad[], presses: Press[]) {
     if (this.freeze > 0) { this.freeze -= dt; if (this.banner) this.banner.t += dt; this.time += dt * 0.2; return; }
     if (this.slow > 0) { this.slow -= dt; dt *= 0.4; }
+    PFX.step(dt);
     this.time += dt; this.phaseT += dt;
     this.cheer = Math.max(0, this.cheer - dt); this.zoom = Math.max(0, this.zoom - dt);
     for (const n of this.net) { n.s = Math.max(0, n.s - dt * 1.6); n.t += dt; }
@@ -277,7 +280,7 @@ export class Match {
   }
   collect(p: Player, st: Star) {
     const info = STAR_INFO[st.kind];
-    sfx('sparkle'); this.sparkle(st.x, st.y, 10, info.colour, 12);
+    sfx('sparkle'); this.sparkle(st.x, st.y, 10, info.colour, 12); PFX.add('pickups/collect-burst', st.x, st.y - 16, { palette: 'gold' });
     this.pop(info.name + '!', info.colour, false);
     if (this.hum(p)) { this.starsGot[p.team]++; if (this.starsGot[p.team] >= 3) this.flags.add('stars'); }
     if (st.kind === 'super') this.gain(p, 50);
@@ -304,7 +307,7 @@ export class Match {
       this.chalDone++;
       for (const q of this.teamOf(t)) this.gain(q, 35);
       this.hype[t] = Math.min(99, this.hype[t] + 15);
-      this.coins += 10; sfx('coin');
+      this.coins += 10; sfx('coin'); PFX.add('pickups/collect-burst', p.x, p.y - 40, { palette: 'gold' });
       this.pop('CHALLENGE DONE! +SUPER', '#9cf08a');
       this.chal = null; this.chalT = 14 + Math.random() * 10;
     }
@@ -339,6 +342,7 @@ export class Match {
   celebrate(kind: string, at: { x: number; y: number; z: number }) {
     const cols = ['#ffd23a', '#ff98b4', '#5cc0ff', '#9cf08a', '#ff7a20', '#9a5ce8'];
     if (kind === 'celeb-confetti') for (const c of cols) this.sparkle(at.x - this.dir(0) * 0, at.y, at.z + 10, c, 6);
+    if (kind === 'celeb-fireworks') for (const d of [-1, 1]) PFX.add('explosions/firework-burst', at.x + d * 70, at.y - 140, { seed: d + 2 });
     if (kind === 'celeb-fireworks') for (let i = 0; i < 4; i++) this.sparkle(at.x + (Math.random() - 0.5) * 160, at.y - 40 + Math.random() * 30, 130 + Math.random() * 40, cols[i % cols.length], 12);
     if (kind === 'celeb-chalk') for (const c of cols) for (let i = 0; i < 3; i++) this.dust(at.x + (Math.random() - 0.5) * 40, at.y + (Math.random() - 0.5) * 20, c);
   }
@@ -446,6 +450,7 @@ export class Match {
       p.act = null; p.vx = p.vy = 0;
       if (p.team === this.winner) this.startAct(p, 'celebrate');
     }
+    const win = this.teamOf(this.winner); if (win.length) PFX.add('ui/confetti', win.reduce((a, p) => a + p.x, 0) / win.length, win.reduce((a, p) => a + p.y, 0) / win.length + 6);
     this.ball.holder = null; this.ball.state = 'dead';
     sfx('cheer');
   }
@@ -564,7 +569,7 @@ export class Match {
     const p = this.players[0];
     p.act = null; p.z = 0; p.vx = p.vy = 0;
     this.ball.holder = null; this.ball.state = 'dead'; this.ball.hidden = true;
-    sfx('buzzer'); this.startAct(p, 'celebrate'); sfx('cheer'); this.cheer = 3;
+    sfx('buzzer'); this.startAct(p, 'celebrate'); sfx('cheer'); this.cheer = 3; PFX.add('ui/confetti', p.x, p.y + 6);
   }
 
   shotClockViolation() {

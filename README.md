@@ -37,3 +37,7 @@ cp -r dist/web/. ../../  # update the Pages copy at the repo root
 Bump `VERSION` in `source/game/web-static/sw.js` with each release so home-screen copies pick up the update.
 
 Redraw art (from `source/art`): `python3 buildgame.py ../game/assets`, `python3 crowd.py ../game/assets`, `python3 stages2.py ../game/assets`.
+
+## Credits
+
+Confetti, fireworks and the star/coin sparkle are from [pixelfx](https://github.com/patch-gg/pixelfx) by Patch and Hugo Duprez, MIT licence (bundled in `source/game/src/pfx.js`).
