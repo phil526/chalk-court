@@ -81,6 +81,10 @@ export const KITS = [
   { name: 'HOME', mat: [null, null] as (string | null)[] },
   { name: 'AWAY', mat: ['white', 'purple'] },
   { name: 'CHAMPION', mat: ['yellow', 'yellow'] },
+  // rival team kits (King of the Court, daily challenges)
+  { name: 'LIME', mat: ['green', 'green'] },
+  { name: 'PINK', mat: ['pink', 'pink'] },
+  { name: 'TEAL', mat: ['sky', 'sky'] },
 ];
 function hex(h: string) { return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]; }
 export function recolour(img: CanvasImageSource & { width: number; height: number }, from: [string, string, string], to: [string, string, string]): HTMLCanvasElement {
@@ -103,7 +107,7 @@ export function sheetFor(id: string, kit: number): string {
   if (!IMG[key]) { const cv = recolour(IMG[id], MAT[c.kit], MAT[to]); (IMG as any)[key] = cv; FLIP[key] = flipped(cv as any); }
   return key;
 }
-export const BALL_SKINS = ['NORMAL', 'GOLD', 'RAINBOW'];
+export const BALL_SKINS = ['NORMAL', 'GOLD', 'RAINBOW', 'GREEN', 'SKY', 'PURPLE'];
 export const TEAMS = [
   { name: 'Burrow Bunch', short: 'BURROW', colour: '#2f6fe0', light: '#7ab4ff' },
   { name: 'Chalk Gang', short: 'CHALK', colour: '#ee3b3b', light: '#ff8a7a' },
