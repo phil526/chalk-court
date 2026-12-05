@@ -100,10 +100,12 @@ const BTN_KEYS: BtnKey[] = ['b', 'a', 'c', 't'];
 const DEF_POS: Record<BtnKey, [number, number]> = { b: [62, 96], a: [156, 52], c: [158, 144], t: [62, 192] };
 const BASE: Record<BtnKey, number> = { b: 92, a: 76, c: 66, t: 70 };
 const TL = 'chalkcourt.touch';
-export const touchLayout = { pos: { ...DEF_POS } as Record<BtnKey, [number, number]>, size: 1 };
-try { const sv = JSON.parse(localStorage.getItem(TL) || '{}'); if (sv.pos) Object.assign(touchLayout.pos, sv.pos); if (sv.size) touchLayout.size = sv.size; } catch { }
+// dpad: the left thumb gets a fixed see-through D-pad instead of the floating stick (Options › TOUCH CONTROLS)
+export const touchLayout = { pos: { ...DEF_POS } as Record<BtnKey, [number, number]>, size: 1, dpad: false };
+try { const sv = JSON.parse(localStorage.getItem(TL) || '{}'); if (sv.pos) Object.assign(touchLayout.pos, sv.pos); if (sv.size) touchLayout.size = sv.size; touchLayout.dpad = !!sv.dpad; } catch { }
 export function saveTouchLayout() { try { localStorage.setItem(TL, JSON.stringify(touchLayout)); } catch { } }
 export function resetTouchLayout() { touchLayout.pos = { ...DEF_POS }; touchLayout.size = 1; saveTouchLayout(); applyLayout(); }
+export function setDpad(on: boolean) { touchLayout.dpad = on; saveTouchLayout(); applyLayout(); }
 /** a quick tap in the open area: where it landed (client px) so the game can pass to whoever is there */
 export let touchTap: { x: number; y: number } | null = null;
 export function takeTouchTap() { const t = touchTap; touchTap = null; return t; }
@@ -124,6 +126,7 @@ function applyLayout() {
     el.style.bottom = `calc(${by - d / 2}px + env(safe-area-inset-bottom))`;
   }
   uiRoot.style.setProperty('--stick', `${120 * k}px`);
+  uiRoot.classList.toggle('dp', touchLayout.dpad);
 }
 export function setTouchEdit(on: boolean) {
   editing = on;
@@ -153,7 +156,17 @@ export function setupTouch(root: HTMLElement, onAny: () => void) {
   let stickId: number | null = null, sx = 0, sy = 0;
   const R = () => 54 * touchLayout.size;
   const placeStick = () => { stick.style.left = `${sx}px`; stick.style.top = `${sy}px`; };
+  // D-pad: the thumb's angle from the cross's centre gives 8 digital directions, at full speed
+  const dpad = ui.querySelector('.dpad') as HTMLElement, arms = Array.from(dpad.querySelectorAll('i')) as HTMLElement[];
+  const showArms = (x: number, y: number) => { for (const a of arms) a.classList.toggle('on', (a.className.startsWith('u') && y < 0) || (a.className.startsWith('d') && y > 0) || (a.className.startsWith('l') && x < 0) || (a.className.startsWith('r') && x > 0)); };
+  const moveDpad = (cx: number, cy: number) => {
+    const r = dpad.getBoundingClientRect(), dx = cx - (r.left + r.width / 2), dy = cy - (r.top + r.height / 2);
+    let x = 0, y = 0;
+    if (Math.hypot(dx, dy) > r.width * 0.12) { const s = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)); x = Math.round(Math.cos(s * Math.PI / 4)); y = Math.round(Math.sin(s * Math.PI / 4)); }
+    const n = Math.hypot(x, y) || 1; touch.x = x / n; touch.y = y / n; showArms(x, y);
+  };
   const moveStick = (cx: number, cy: number) => {
+    if (touchLayout.dpad) return moveDpad(cx, cy);
     const r = R();
     let dx = (cx - sx) / r, dy = (cy - sy) / r;
     let m = Math.hypot(dx, dy);
@@ -169,7 +182,7 @@ export function setupTouch(root: HTMLElement, onAny: () => void) {
     stick.classList.toggle('turbo', turbo);
   };
   let stickTurbo = false;
-  const endStick = () => { stickId = null; touch.x = touch.y = 0; stickTurbo = false; knob.style.transform = ''; stick.classList.remove('on', 'turbo'); };
+  const endStick = () => { stickId = null; touch.x = touch.y = 0; stickTurbo = false; showArms(0, 0); knob.style.transform = ''; stick.classList.remove('on', 'turbo'); };
 
   // ---------- right side: nearest button, or gestures in open space
   type Track = { key: BtnKey | null; x0: number; y0: number; t0: number; done: boolean };
@@ -206,7 +219,7 @@ export function setupTouch(root: HTMLElement, onAny: () => void) {
     const k = e.clientX > W * 0.45 ? nearest(e.clientX, e.clientY) : null;
     if (k) { tracks.set(e.pointerId, { key: k, x0: e.clientX, y0: e.clientY, t0: performance.now(), done: false }); hold(k, true); }
     else if (e.clientX < W * 0.45 && e.clientY > H * 0.3 && stickId === null) {
-      stickId = e.pointerId; sx = e.clientX; sy = e.clientY; placeStick(); stick.classList.add('on'); moveStick(sx, sy);
+      stickId = e.pointerId; sx = e.clientX; sy = e.clientY; if (!touchLayout.dpad) { placeStick(); stick.classList.add('on'); } moveStick(sx, sy);
     } else tracks.set(e.pointerId, { key: null, x0: e.clientX, y0: e.clientY, t0: performance.now(), done: false });
     zone.setPointerCapture(e.pointerId);
   });
