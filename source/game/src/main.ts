@@ -1,5 +1,5 @@
 import { loadAssets, IMG, CHARS, STAGES, TEAMS, SHEETS, KITS, charById, sheetFor, BALLS, BALL_SKINS } from './assets';
-import { poll, pressed, pressedP, setupTouch, setTouchLabels, usingTouch, setTwoPlayer, controlsHint, Pad, lastSrc, isXbox, padsLost, touchTick, takeTouchTap, setTouchEdit, touchLayout, saveTouchLayout, resetTouchLayout } from './input';
+import { poll, pressed, pressedP, setupTouch, setTouchLabels, usingTouch, setTwoPlayer, controlsHint, Pad, lastSrc, isXbox, padsLost, touchTick, takeTouchTap, setTouchEdit, touchLayout, saveTouchLayout, resetTouchLayout, setDpad } from './input';
 import { unlock, sfx, music, track, crowd, audioDebug, settings as audioSettings, audioReady } from './audio';
 import { Match, Settings, Mode, Player, Press } from './match';
 import { VW, VH, text, drawSprite, drawMatch, INK } from './render';
@@ -289,6 +289,7 @@ function optionRows(): Row[] {
     { label: 'SCREEN SIZE', value: () => SCREEN_NAMES[set.screen] ?? 'FULL', change: d => { set.screen = (set.screen + 3 + d) % 3; save(); fit(); } },
     ...(canFull ? [{ label: 'FULL SCREEN', value: () => (isFull() ? 'ON' : 'OFF'), change: () => goFull(!isFull()) }] : []),
     { label: 'AUTO SWITCH', value: () => ['TOUCH ONLY', 'ON', 'OFF'][set.autosw] ?? 'TOUCH ONLY', change: d => { set.autosw = (set.autosw + 3 + d) % 3; save(); } },
+    { label: 'TOUCH CONTROLS', value: () => (touchLayout.dpad ? 'D-PAD' : 'JOYSTICK'), change: () => setDpad(!touchLayout.dpad) },
     { label: 'TOUCH BUTTONS', go: () => { screen = 'touchedit'; setTouchEdit(true); } },
     { label: 'CONTROLS', go: () => { screen = 'controls'; } },
     { label: 'BACK', go: () => { screen = 'menu'; row = 7; } },
@@ -364,13 +365,15 @@ function tick(dt: number) {
     halfT += dt;
     if ((halfT > 0.6 && (confirm() || clickAt)) || halfT > 9) { screen = 'match'; sfx('whistle'); music(set.music); }
   } else if (screen === 'pause') {
-    if (pressed('up') || pressed('down')) { pauseRow = 1 - pauseRow; sfx('menu'); }
-    const c = clickAt && hitRows(clickAt, [150, 178]);
+    if (pressed('up') || pressed('down')) { pauseRow = (pauseRow + (pressed('down') ? 1 : 2)) % 3; sfx('menu'); }
+    if (pauseRow === 1 && (pressed('left') || pressed('right'))) { setDpad(!touchLayout.dpad); sfx('menu'); }
+    const c = clickAt && hitRows(clickAt, [150, 178, 206]);
     if (c !== null && c !== undefined) pauseRow = c;
     if (pressed('back')) { screen = 'match'; music(set.music); return; }
     if (confirm() || (c !== null && c !== undefined)) {
       sfx('ok');
       if (pauseRow === 0) { screen = 'match'; music(set.music); }
+      else if (pauseRow === 1) setDpad(!touchLayout.dpad);
       else { match = null; music(set.music); setTwoPlayer(false); screen = ctx === 'cup' ? 'cup' : ctx === 'mini' ? 'minis' : ctx === 'kotc' ? 'kotc' : ctx === 'daily' ? 'daily' : 'menu'; row = 0; }
     }
   } else if (screen === 'results') {
@@ -649,8 +652,8 @@ function draw() {
     if (screen === 'pause') {
       dim(0.7);
       text(g, 'PAUSED', VW / 2, 110, 16, '#ffd23a');
-      ['RESUME', ctx === 'cup' ? 'QUIT TO CUP' : 'QUIT TO MENU'].forEach((s, i) => text(g, (pauseRow === i ? '> ' : '  ') + s, VW / 2, 150 + i * 28, 8, pauseRow === i ? '#ffd23a' : '#fff6e6'));
-      if (match.mode === 'match' && (match.s.players || 1) >= 2) controlsHint().forEach((s, i) => text(g, s, VW / 2, 222 + i * 14, 8, '#cbbdd6', 'center', '', 0));
+      ['RESUME', 'TOUCH: ' + (touchLayout.dpad ? 'D-PAD' : 'JOYSTICK'), ctx === 'cup' ? 'QUIT TO CUP' : 'QUIT TO MENU'].forEach((s, i) => text(g, (pauseRow === i ? '> ' : '  ') + s, VW / 2, 150 + i * 28, 8, pauseRow === i ? '#ffd23a' : '#fff6e6'));
+      if (match.mode === 'match' && (match.s.players || 1) >= 2) controlsHint().forEach((s, i) => text(g, s, VW / 2, 246 + i * 14, 8, '#cbbdd6', 'center', '', 0));
     }
     if (screen === 'half') drawStats(match, 'HALF TIME');
     if (screen === 'results') drawResults();
@@ -911,6 +914,7 @@ function drawStickers() {
 const OPT_HINT: Record<string, string> = {
   'CATCH-UP HELP': 'GIVES THE TEAM 5+ POINTS DOWN MORE TURBO AND SUPER',
   'AUTO SWITCH': 'ON DEFENCE YOU CONTROL WHOEVER IS NEAREST THE BALL',
+  'TOUCH CONTROLS': 'MOVE WITH A FLOATING JOYSTICK OR A FIXED D-PAD',
   'TOUCH BUTTONS': 'DRAG THE TOUCH BUTTONS TO WHERE YOUR THUMBS REST',
   'SCREEN SIZE': 'SHRINK THE PICTURE IF YOUR TV CUTS OFF THE EDGES',
 };

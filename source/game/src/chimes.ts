@@ -23,5 +23,5 @@ export function menuChime(): Buf {
  * turned down to sit with its pick-up sounds (the chime's loudest tenth of a second is about -27 dB,
  * the tick's -33 dB, with SOUND EFFECTS at its usual 8). Nobody has listened: these two numbers are the tuning.
  */
-export const CHIME_LEVEL = { tick: 0.28, chime: 0.25 };
+export const CHIME_LEVEL = { tick: 0.28, chime: 0.2 }; // chime turned down a little (5 Dec)
 export { SR as CHIME_RATE };
