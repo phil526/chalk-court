@@ -7,6 +7,11 @@ import { prog, saveProg, award, checkUnlocks, unlocked, fresh_, STICKERS, UNLOCK
 import { SHOP, KIND_NAMES, levelOf, LEVEL_XP, RIVALS, rivalById, KOTC, KOTC_TARGET, dailyFor, todayKey, yesterdayKey, Frame, Clip, Trick } from './extras';
 import { drawReplay } from './render';
 
+// Played from the Trocadero Arcade website (phil526.github.io): the main menu and the pause menu then offer
+// BACK TO ARCADE, which opens the arcade's home page. Hidden on the Claude link and elsewhere (?arcade shows it anywhere).
+const ARCADE = location.hostname === 'phil526.github.io' || new URLSearchParams(location.search).has('arcade');
+const goToArcade = () => { setTimeout(() => { location.href = 'https://phil526.github.io/'; }, 200); };
+
 const cv = document.getElementById('game') as HTMLCanvasElement;
 const g = cv.getContext('2d')!;
 g.imageSmoothingEnabled = false;
@@ -265,6 +270,7 @@ function menuRows(): Row[] {
     { label: 'SHOP', go: () => { screen = 'shop'; row = 0; shopTop = 0; } },
     { label: 'STICKER BOOK', go: () => { screen = 'stickers'; row = 0; stickerTab = 0; } },
     { label: 'OPTIONS', go: () => { screen = 'options'; row = 0; } },
+    ...(ARCADE ? [{ label: 'BACK TO ARCADE', go: goToArcade }] : []),
   ];
 }
 function setupRows(): Row[] {
@@ -365,15 +371,16 @@ function tick(dt: number) {
     halfT += dt;
     if ((halfT > 0.6 && (confirm() || clickAt)) || halfT > 9) { screen = 'match'; sfx('whistle'); music(set.music); }
   } else if (screen === 'pause') {
-    if (pressed('up') || pressed('down')) { pauseRow = (pauseRow + (pressed('down') ? 1 : 2)) % 3; sfx('menu'); }
+    if (pressed('up') || pressed('down')) { pauseRow = (pauseRow + (pressed('down') ? 1 : PAUSE_Y.length - 1)) % PAUSE_Y.length; sfx('menu'); }
     if (pauseRow === 1 && (pressed('left') || pressed('right'))) { setDpad(!touchLayout.dpad); sfx('menu'); }
-    const c = clickAt && hitRows(clickAt, [150, 178, 206]);
+    const c = clickAt && hitRows(clickAt, PAUSE_Y);
     if (c !== null && c !== undefined) pauseRow = c;
     if (pressed('back')) { screen = 'match'; music(set.music); return; }
     if (confirm() || (c !== null && c !== undefined)) {
       sfx('ok');
       if (pauseRow === 0) { screen = 'match'; music(set.music); }
       else if (pauseRow === 1) setDpad(!touchLayout.dpad);
+      else if (pauseRow === 3) goToArcade();
       else { match = null; music(set.music); setTwoPlayer(false); screen = ctx === 'cup' ? 'cup' : ctx === 'mini' ? 'minis' : ctx === 'kotc' ? 'kotc' : ctx === 'daily' ? 'daily' : 'menu'; row = 0; }
     }
   } else if (screen === 'results') {
@@ -396,7 +403,8 @@ function hitRows(p: { x: number; y: number }, ys: number[]): number | null {
   for (let i = 0; i < ys.length; i++) if (Math.abs(p.y - ys[i]) < 12 && Math.abs(p.x - VW / 2) < 110) return i;
   return null;
 }
-const MENU_Y = spread(8, 104, 18);
+const PAUSE_Y = ARCADE ? [146, 170, 194, 218] : [150, 178, 206];
+const MENU_Y = ARCADE ? spread(9, 102, 16) : spread(8, 104, 18);
 const SETUP_Y = [56, 162, 177, 192, 207, 222, 250];
 const CUP_Y = [222, 246, 266];
 
@@ -652,7 +660,7 @@ function draw() {
     if (screen === 'pause') {
       dim(0.7);
       text(g, 'PAUSED', VW / 2, 110, 16, '#ffd23a');
-      ['RESUME', 'TOUCH: ' + (touchLayout.dpad ? 'D-PAD' : 'JOYSTICK'), ctx === 'cup' ? 'QUIT TO CUP' : 'QUIT TO MENU'].forEach((s, i) => text(g, (pauseRow === i ? '> ' : '  ') + s, VW / 2, 150 + i * 28, 8, pauseRow === i ? '#ffd23a' : '#fff6e6'));
+      ['RESUME', 'TOUCH: ' + (touchLayout.dpad ? 'D-PAD' : 'JOYSTICK'), ctx === 'cup' ? 'QUIT TO CUP' : 'QUIT TO MENU', 'BACK TO ARCADE'].slice(0, PAUSE_Y.length).forEach((s, i) => text(g, (pauseRow === i ? '> ' : '  ') + s, VW / 2, PAUSE_Y[i], 8, pauseRow === i ? '#ffd23a' : '#fff6e6'));
       if (match.mode === 'match' && (match.s.players || 1) >= 2) controlsHint().forEach((s, i) => text(g, s, VW / 2, 246 + i * 14, 8, '#cbbdd6', 'center', '', 0));
     }
     if (screen === 'half') drawStats(match, 'HALF TIME');
