@@ -606,6 +606,7 @@ function dim(alpha = 0.72) { g.fillStyle = `rgba(31,22,40,${alpha})`; g.fillRect
 function draw() {
   g.imageSmoothingEnabled = false;
   if (screen === 'loading') { g.fillStyle = '#1f1628'; g.fillRect(0, 0, VW, VH); text(g, 'LOADING...', VW / 2, VH / 2, 8); return; }
+  if (screen === 'title' || screen === 'menu') (window as any).FSB?.menu(); // full screen button, top right, on the title and main menu
   if (screen === 'title') { drawTitle(); return; }
   if (screen === 'menu') {
     bg(0, 10); dim(0.55); logo(46);
