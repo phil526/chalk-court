@@ -51,7 +51,7 @@ function gpad(gp: Gamepad): Src {
   const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
   if (Math.hypot(ax, ay) > 0.3) { x = ax; y = ay; }
   if (bt(12)) y = -1; if (bt(13)) y = 1; if (bt(14)) x = -1; if (bt(15)) x = 1;
-  return { x, y, b: bt(0), a: bt(2), c: bt(1) || bt(3), t: bt(4) || bt(5) || bt(6) || bt(7), start: bt(9), back: bt(1) || bt(8), pause: bt(8) };
+  return { x, y, b: bt(2), a: bt(0), c: bt(1) || bt(3), t: bt(4) || bt(5) || bt(6) || bt(7), start: false, back: bt(1) || bt(8), pause: bt(8) || bt(9) };
 }
 function merge(srcs: Src[]): Pad {
   const p = blank();
@@ -68,7 +68,7 @@ function merge(srcs: Src[]): Pad {
 }
 export function poll(): Pad[] {
   prev = cur;
-  const gps = (navigator.getGamepads ? [...navigator.getGamepads()] : []).filter(Boolean) as Gamepad[];
+  const gps = (navigator.getGamepads ? [...((globalThis as typeof globalThis & { TrocaderoPad?: { read(): ReturnType<Navigator['getGamepads']> } }).TrocaderoPad?.read() ?? navigator.getGamepads())] : []).filter(Boolean) as Gamepad[];
   const tch: Src[] = usingTouch ? [{ ...touch, t: touch.t || stickTurboOn(), back: false }] : [];
   let a: Src[], b: Src[];
   if (!twoP) { a = [kb('all'), ...gps.map(gpad), ...tch]; b = []; }
@@ -84,7 +84,7 @@ export function poll(): Pad[] {
 export function pressed(b: keyof Pad): boolean { return pressedP(0, b) || pressedP(1, b); }
 export function pressedP(i: number, b: keyof Pad): boolean { return !!cur[i][b] && !prev[i][b]; }
 export function controlsHint(): string[] {
-  const n = (navigator.getGamepads ? [...navigator.getGamepads()] : []).filter(Boolean).length;
+  const n = (navigator.getGamepads ? [...((globalThis as typeof globalThis & { TrocaderoPad?: { read(): ReturnType<Navigator['getGamepads']> } }).TrocaderoPad?.read() ?? navigator.getGamepads())] : []).filter(Boolean).length;
   if (n >= 2) return ['P1: CONTROLLER 1', 'P2: CONTROLLER 2'];
   if (n === 1) return ['P1: KEYBOARD (ARROWS, J K L, SPACE)', 'P2: CONTROLLER'];
   return ['P1: WASD MOVE  F PASS  G SHOOT  H SUPER  Q TURBO', 'P2: ARROWS  , PASS  . SHOOT  / SUPER  RSHIFT TURBO'];

@@ -326,7 +326,7 @@ function tick(dt: number) {
   const prs: Press[] = [0, 1].map(i => ({ a: pressedP(i, 'a'), b: pressedP(i, 'b'), c: pressedP(i, 'c') }));
   const pr = { a: pressed('a'), b: pressed('b'), c: pressed('c') };
   if (screen === 'title') {
-    if (pressed('start') || pr.a || pr.b || pr.c || clickAt) { sfx('ok'); screen = 'menu'; row = 0; clickAt = null; }
+    if (pressed('start') || pressed('pause') || pr.a || pr.b || pr.c || clickAt) { sfx('ok'); screen = 'menu'; row = 0; clickAt = null; }
   } else if (screen === 'menu') { if (back()) { screen = 'title'; return; } listInput(menuRows(), MENU_Y); }
   else if (screen === 'setup') { if (back()) { screen = 'menu'; row = 0; return; } listInput(setupRows(), SETUP_Y); }
   else if (screen === 'shop') shopInput();
@@ -375,7 +375,7 @@ function tick(dt: number) {
     if (pauseRow === 1 && (pressed('left') || pressed('right'))) { setDpad(!touchLayout.dpad); sfx('menu'); }
     const c = clickAt && hitRows(clickAt, PAUSE_Y);
     if (c !== null && c !== undefined) pauseRow = c;
-    if (pressed('back')) { screen = 'match'; music(set.music); return; }
+    if (pressed('back') || pressed('pause')) { screen = 'match'; music(set.music); return; }
     if (confirm() || (c !== null && c !== undefined)) {
       sfx('ok');
       if (pauseRow === 0) { screen = 'match'; music(set.music); }
@@ -683,7 +683,7 @@ function drawTitle() {
     text(g, c.name.toUpperCase(), x, 226, 8, i < 3 ? TEAMS[0].light : TEAMS[1].light);
   });
   if (Math.floor(t * 2) % 2 === 0) text(g, usingTouch ? 'TAP TO PLAY' : padNames() ? 'PRESS A' : 'PRESS START', VW / 2, 252, 16, '#ffffff');
-  text(g, padNames() ? 'STICK MOVE  X PASS  A SHOOT  B SUPER  RB TURBO' : 'ARROWS MOVE  J PASS  K SHOOT  L SUPER  SPACE TURBO', VW / 2, 276, 8, '#cbbdd6', 'center', INK, 3);
+  text(g, padNames() ? 'STICK MOVE  A PASS  X SHOOT  B SUPER  RT TURBO' : 'ARROWS MOVE  J PASS  K SHOOT  L SUPER  SPACE TURBO', VW / 2, 276, 8, '#cbbdd6', 'center', INK, 3);
 }
 
 function statBar(label: string, v: number, x: number, y: number) {
