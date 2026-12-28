@@ -10,7 +10,7 @@ import { drawReplay } from './render';
 // Played from the Trocadero Arcade website (phil526.github.io): the main menu and the pause menu then offer
 // BACK TO ARCADE, which opens the arcade's home page. Hidden on the Claude link and elsewhere (?arcade shows it anywhere).
 const ARCADE = /^(phil526\.github\.io|(www\.)?trocaderoarcade\.com)$/.test(location.hostname) || new URLSearchParams(location.search).has('arcade');
-const goToArcade = () => { setTimeout(() => { location.href = 'https://phil526.github.io/'; }, 200); };
+const goToArcade = () => { setTimeout(() => { location.href = (/trocaderoarcade\.com$/.test(location.hostname) ? location.origin + '/' : 'https://www.trocaderoarcade.com/'); }, 200); };
 
 const cv = document.getElementById('game') as HTMLCanvasElement;
 const g = cv.getContext('2d')!;
